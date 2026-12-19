@@ -62,15 +62,44 @@ public static class Bootstrap
             return 0;
         }
 
-        if (string.IsNullOrWhiteSpace(cfg.GameDir)
-            || !Directory.Exists(cfg.GameDir)
-            || !File.Exists(Path.Combine(cfg.GameDir, "Stardew Valley.dll")))
+        bool gameReady = !string.IsNullOrWhiteSpace(cfg.GameDir)
+            && Directory.Exists(cfg.GameDir)
+            && File.Exists(Path.Combine(cfg.GameDir, "Stardew Valley.dll"));
+
+        if (cfg.InstallGameOnly
+            || cfg.ForceUpdateGame
+            || (cfg.SteamCmd.Enabled && (!gameReady || cfg.SteamCmd.AutoUpdateOnStart)))
+        {
+            try
+            {
+                cfg.GameDir = SteamCmdInstaller.InstallOrUpdateGame(
+                    cfg.SteamCmd,
+                    msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"),
+                    msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}"));
+                gameReady = true;
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] SteamCMD 拉取/更新失败: {ex.Message}");
+                return 4;
+            }
+
+            if (cfg.InstallGameOnly)
+            {
+                Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 游戏文件已安装就绪，后续可直接运行本程序启动服务器。");
+                return 0;
+            }
+        }
+
+        if (!gameReady)
         {
             Console.Error.WriteLine($"未找到正版游戏程序集目录: {cfg.GameDir}");
-            Console.Error.WriteLine($"请在配置文件 {cfg.ConfigPath} 的 \"gameDir\" 字段中填写正版《星露谷物语》安装目录，例如:");
-            Console.Error.WriteLine("  macOS:   \"~/Library/Application Support/Steam/steamapps/common/Stardew Valley/Contents/MacOS\"");
-            Console.Error.WriteLine("  Linux:   \"~/.local/share/Steam/steamapps/common/Stardew Valley\"");
-            Console.Error.WriteLine("  Windows: \"C:\\\\Program Files (x86)\\\\Steam\\\\steamapps\\\\common\\\\Stardew Valley\"");
+            Console.Error.WriteLine($"请在配置文件 {cfg.ConfigPath} 中:");
+            Console.Error.WriteLine("  1) 在 \"gameDir\" 字段填写正版《星露谷物语》安装目录，例如:");
+            Console.Error.WriteLine("     macOS:   \"~/Library/Application Support/Steam/steamapps/common/Stardew Valley/Contents/MacOS\"");
+            Console.Error.WriteLine("     Linux:   \"~/.local/share/Steam/steamapps/common/Stardew Valley\"");
+            Console.Error.WriteLine("     Windows: \"C:\\\\Program Files (x86)\\\\Steam\\\\steamapps\\\\common\\\\Stardew Valley\"");
+            Console.Error.WriteLine("  2) 或者将 \"steamCmd.enabled\" 设为 true（并配置 steamCmd.username），或直接运行 --install-game 自动通过 SteamCMD 拉取。");
             Console.Error.WriteLine("也可通过环境变量 STARDEW_GAME_DIR 或参数 --game-dir 临时指定。");
             return 3;
         }

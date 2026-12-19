@@ -93,6 +93,15 @@ public sealed class ServerConfig
     /// <summary>是否仅显示帮助信息。</summary>
     public bool ShowHelp { get; set; }
 
+    /// <summary>SteamCMD 自动拉取与更新配置。</summary>
+    public SteamCmdConfig SteamCmd { get; } = new();
+
+    /// <summary>是否仅通过 SteamCMD 拉取/更新游戏文件后退出（--install-game）。</summary>
+    public bool InstallGameOnly { get; set; }
+
+    /// <summary>是否强制在启动前通过 SteamCMD 检查并更新游戏（--update-game）。</summary>
+    public bool ForceUpdateGame { get; set; }
+
     /// <summary>
     /// 供 server.json 序列化与反序列化的 DTO。
     /// </summary>
@@ -111,6 +120,7 @@ public sealed class ServerConfig
         public int? MaxBackups { get; set; } = 28;
         public AdminsSectionDto? Admins { get; set; } = new();
         public WhitelistSectionDto? Whitelist { get; set; } = new();
+        public SteamCmdSectionDto? SteamCmd { get; set; } = new();
         public bool? Verbose { get; set; } = false;
     }
 
@@ -125,6 +135,20 @@ public sealed class ServerConfig
         public bool? Enabled { get; set; }
         public List<long>? Ids { get; set; } = new();
         public List<string>? Names { get; set; } = new();
+    }
+
+    private sealed class SteamCmdSectionDto
+    {
+        public bool? Enabled { get; set; } = false;
+        public bool? AutoUpdateOnStart { get; set; } = false;
+        public bool? AutoBootstrap { get; set; } = true;
+        public string? ExecutablePath { get; set; } = "";
+        public string? ToolDir { get; set; } = "./steamcmd";
+        public string? InstallDir { get; set; } = "./game";
+        public int? AppId { get; set; } = SteamCmdInstaller.StardewValleyAppId;
+        public string? Username { get; set; } = "";
+        public bool? Validate { get; set; } = true;
+        public string? Platform { get; set; } = "auto";
     }
 
     /// <summary>
@@ -194,6 +218,8 @@ public sealed class ServerConfig
                 cfg.GameDir = DetectDefaultGameDir();
                 return cfg;
             }
+            // 与加载空 gameDir 的默认 server.json 保持一致，以便优先探测本地 ./game
+            cfg.GameDir = string.Empty;
         }
         else
         {
@@ -204,7 +230,10 @@ public sealed class ServerConfig
             }
         }
 
-        // 合并 CLI 覆盖参数（优先级高于 server.json）
+        // 环境变量覆盖（位于 server.json 之上、CLI 参数之下，便于 Docker 部署）
+        ApplyEnvironmentOverrides(cfg);
+
+        // 合并 CLI 覆盖参数（优先级高于 server.json 与环境变量）
         bool hasCliGameDir = false;
         if (overrideArgs.Count > 0)
         {
@@ -213,16 +242,42 @@ public sealed class ServerConfig
 
         var configDir = Path.GetDirectoryName(configPath) ?? baseDirectory;
 
-        // 相对 saveDir 统一锚定到配置文件所在目录，防止切换 CurrentDirectory 后路径漂移
+        // 相对路径统一锚定到配置文件所在目录，防止切换 CurrentDirectory 后路径漂移
         if (!string.IsNullOrWhiteSpace(cfg.SaveDir) && !Path.IsPathRooted(cfg.SaveDir))
         {
             cfg.SaveDir = Path.GetFullPath(Path.Combine(configDir, cfg.SaveDir));
         }
+        if (!string.IsNullOrWhiteSpace(cfg.SteamCmd.ToolDir) && !Path.IsPathRooted(cfg.SteamCmd.ToolDir))
+        {
+            cfg.SteamCmd.ToolDir = Path.GetFullPath(Path.Combine(configDir, cfg.SteamCmd.ToolDir));
+        }
+        if (!string.IsNullOrWhiteSpace(cfg.SteamCmd.InstallDir) && !Path.IsPathRooted(cfg.SteamCmd.InstallDir))
+        {
+            cfg.SteamCmd.InstallDir = Path.GetFullPath(Path.Combine(configDir, cfg.SteamCmd.InstallDir));
+        }
+        if (!string.IsNullOrWhiteSpace(cfg.SteamCmd.ExecutablePath)
+            && !Path.IsPathRooted(cfg.SteamCmd.ExecutablePath)
+            && (cfg.SteamCmd.ExecutablePath.Contains(Path.DirectorySeparatorChar)
+                || cfg.SteamCmd.ExecutablePath.Contains(Path.AltDirectorySeparatorChar)))
+        {
+            cfg.SteamCmd.ExecutablePath = Path.GetFullPath(Path.Combine(configDir, cfg.SteamCmd.ExecutablePath));
+        }
 
-        // gameDir 解析顺序：CLI/JSON 显式配置 > STARDEW_GAME_DIR > 自动探测
+        // gameDir 解析顺序：CLI/JSON 显式配置 > steamCmd.installDir（若已就绪）> STARDEW_GAME_DIR > 自动探测
         if (string.IsNullOrWhiteSpace(cfg.GameDir))
         {
-            cfg.GameDir = DetectDefaultGameDir();
+            var localInstalled = !string.IsNullOrWhiteSpace(cfg.SteamCmd.InstallDir)
+                ? NormalizeGameDir(cfg.SteamCmd.InstallDir)
+                : string.Empty;
+            if (!string.IsNullOrEmpty(localInstalled)
+                && File.Exists(Path.Combine(localInstalled, "Stardew Valley.dll")))
+            {
+                cfg.GameDir = localInstalled;
+            }
+            else
+            {
+                cfg.GameDir = DetectDefaultGameDir();
+            }
         }
         else if (!hasCliGameDir && !Path.IsPathRooted(cfg.GameDir))
         {
@@ -263,6 +318,7 @@ public sealed class ServerConfig
             MaxBackups = 28,
             Admins = new AdminsSectionDto(),
             Whitelist = new WhitelistSectionDto { Enabled = null },
+            SteamCmd = new SteamCmdSectionDto(),
             Verbose = false
         };
 
@@ -387,6 +443,55 @@ public sealed class ServerConfig
         {
             throw new ArgumentException("配置项 saveDir 不能为空。");
         }
+        if (SteamCmd.AppId <= 0)
+        {
+            throw new ArgumentException($"配置项 steamCmd.appId 必须为正整数（当前: {SteamCmd.AppId}）。");
+        }
+        _ = SteamCmdInstaller.ResolvePlatformType(SteamCmd.Platform);
+    }
+
+    private static void ApplyEnvironmentOverrides(ServerConfig cfg)
+    {
+        var enabled = Environment.GetEnvironmentVariable("STEAMCMD_ENABLED");
+        if (!string.IsNullOrWhiteSpace(enabled))
+        {
+            cfg.SteamCmd.Enabled = ParseBoolEnv("STEAMCMD_ENABLED", enabled);
+        }
+        var autoUpdate = Environment.GetEnvironmentVariable("STEAMCMD_AUTO_UPDATE");
+        if (!string.IsNullOrWhiteSpace(autoUpdate))
+        {
+            cfg.SteamCmd.AutoUpdateOnStart = ParseBoolEnv("STEAMCMD_AUTO_UPDATE", autoUpdate);
+        }
+        var steamCmdPath = Environment.GetEnvironmentVariable("STEAMCMD_PATH");
+        if (!string.IsNullOrWhiteSpace(steamCmdPath))
+        {
+            cfg.SteamCmd.ExecutablePath = steamCmdPath.Trim();
+        }
+        var steamCmdDir = Environment.GetEnvironmentVariable("STEAMCMD_DIR");
+        if (!string.IsNullOrWhiteSpace(steamCmdDir))
+        {
+            cfg.SteamCmd.ToolDir = steamCmdDir.Trim();
+        }
+        var installDir = Environment.GetEnvironmentVariable("STEAM_INSTALL_DIR");
+        if (!string.IsNullOrWhiteSpace(installDir))
+        {
+            cfg.SteamCmd.InstallDir = installDir.Trim();
+        }
+        var username = Environment.GetEnvironmentVariable("STEAM_USERNAME");
+        if (!string.IsNullOrWhiteSpace(username))
+        {
+            cfg.SteamCmd.Username = username.Trim();
+        }
+    }
+
+    private static bool ParseBoolEnv(string name, string raw)
+    {
+        return raw.Trim().ToLowerInvariant() switch
+        {
+            "1" or "true" or "yes" or "on" => true,
+            "0" or "false" or "no" or "off" => false,
+            _ => throw new ArgumentException($"环境变量 {name} 的布尔值无效: '{raw}'（支持 true/false/1/0）。")
+        };
     }
 
     private static void LoadDtoIntoConfig(string configPath, ServerConfig cfg)
@@ -460,6 +565,20 @@ public sealed class ServerConfig
                 }
             }
         }
+
+        if (dto.SteamCmd != null)
+        {
+            if (dto.SteamCmd.Enabled.HasValue) cfg.SteamCmd.Enabled = dto.SteamCmd.Enabled.Value;
+            if (dto.SteamCmd.AutoUpdateOnStart.HasValue) cfg.SteamCmd.AutoUpdateOnStart = dto.SteamCmd.AutoUpdateOnStart.Value;
+            if (dto.SteamCmd.AutoBootstrap.HasValue) cfg.SteamCmd.AutoBootstrap = dto.SteamCmd.AutoBootstrap.Value;
+            if (dto.SteamCmd.ExecutablePath != null) cfg.SteamCmd.ExecutablePath = dto.SteamCmd.ExecutablePath.Trim();
+            if (dto.SteamCmd.ToolDir != null) cfg.SteamCmd.ToolDir = dto.SteamCmd.ToolDir.Trim();
+            if (dto.SteamCmd.InstallDir != null) cfg.SteamCmd.InstallDir = dto.SteamCmd.InstallDir.Trim();
+            if (dto.SteamCmd.AppId.HasValue) cfg.SteamCmd.AppId = dto.SteamCmd.AppId.Value;
+            if (dto.SteamCmd.Username != null) cfg.SteamCmd.Username = dto.SteamCmd.Username.Trim();
+            if (dto.SteamCmd.Validate.HasValue) cfg.SteamCmd.Validate = dto.SteamCmd.Validate.Value;
+            if (dto.SteamCmd.Platform != null) cfg.SteamCmd.Platform = dto.SteamCmd.Platform.Trim();
+        }
     }
 
     private static bool OptionTakesValue(string option) => option switch
@@ -478,7 +597,8 @@ public sealed class ServerConfig
             or "--whitelist-id"
             or "--whitelist-name"
             or "--max-backups"
-            or "--max-players" => true,
+            or "--max-players"
+            or "--steam-user" => true,
         _ => false
     };
 
@@ -612,6 +732,17 @@ public sealed class ServerConfig
                 case "--verbose":
                     cfg.Verbose = true;
                     break;
+                case "--install-game":
+                    cfg.InstallGameOnly = true;
+                    cfg.SteamCmd.Enabled = true;
+                    break;
+                case "--update-game":
+                    cfg.ForceUpdateGame = true;
+                    cfg.SteamCmd.Enabled = true;
+                    break;
+                case "--steam-user":
+                    cfg.SteamCmd.Username = RequireValue(args, ref i, arg).Trim();
+                    break;
                 default:
                     throw new ArgumentException($"未知参数: {arg}（使用 --help 查看用法）");
             }
@@ -729,10 +860,13 @@ public sealed class ServerConfig
           stardew-headless <config.json>           # 使用指定配置文件启动
           stardew-headless -c, --config <path>     # 使用指定配置文件启动
           stardew-headless --init-config           # 仅生成默认配置文件后退出
+          stardew-headless --install-game          # 仅通过 SteamCMD 拉取/校验正版游戏文件后退出
+          stardew-headless --update-game           # 启动前强制通过 SteamCMD 更新游戏文件
           stardew-headless -h, --help              # 显示帮助信息
 
         可选覆盖参数（优先级高于 server.json，适合临时调试）:
           --game-dir <dir>       覆盖游戏程序集目录（也支持环境变量 STARDEW_GAME_DIR）
+          --steam-user <name>    指定 SteamCMD 登录用户名（密码/验证码建议用 STEAM_PASSWORD / STEAM_GUARD_CODE 或交互输入）
           --port <1..65535>      覆盖 UDP 监听端口
           --farm-name <name>     覆盖农场名称
           --host-name <name>     覆盖虚拟主机名
@@ -750,5 +884,14 @@ public sealed class ServerConfig
           --max-backups <0..365> 覆盖每日自动存档备份保留份数（0 关闭）
           --max-players <2..16>  覆盖最大玩家数
           --verbose              输出详细调试日志
+
+        SteamCMD 常用环境变量（适合 Docker / CI 部署）:
+          STEAMCMD_ENABLED=true|false     启用或关闭 SteamCMD 自动拉取
+          STEAMCMD_AUTO_UPDATE=true|false 每次启动是否检查更新
+          STEAMCMD_PATH / STEAMCMD_DIR    自定义 steamcmd 可执行文件路径或安装目录
+          STEAM_INSTALL_DIR               游戏文件安装目录（默认 ./game）
+          STEAM_USERNAME                  正版 Steam 账号用户名
+          STEAM_PASSWORD                  仅在内存中读取用于登录（切勿写入配置文件）
+          STEAM_GUARD_CODE                可选 Steam Guard 一次性验证码
         """;
 }

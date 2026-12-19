@@ -1,0 +1,13 @@
+.git
+saves
+Saves
+data
+game
+steamcmd
+**/bin
+**/obj
+dist/osx-x64
+dist/win-x64
+dist/release-*
+.DS_Store
+._*

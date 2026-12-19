@@ -19,5 +19,17 @@
     "ids": [],
     "names": []
   },
+  "steamCmd": {
+    "enabled": false,
+    "autoUpdateOnStart": false,
+    "autoBootstrap": true,
+    "executablePath": "",
+    "toolDir": "./steamcmd",
+    "installDir": "./game",
+    "appId": 413150,
+    "username": "",
+    "validate": true,
+    "platform": "auto"
+  },
   "verbose": false
 }

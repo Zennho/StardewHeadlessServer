@@ -23,6 +23,9 @@ Saves/
 backups/
 admins.json
 whitelist.json
+game/
+steamcmd/
+data/
 *.log
 
 # 严禁误提交正版游戏资产与原生库

@@ -17,8 +17,12 @@
 ```text
 StardewHeadlessServer.slnx
 server.example.json                     # 参考配置模板
+Dockerfile                              # linux/amd64 无头容器（Xvfb + 软件 OpenGL + 预装 SteamCMD）
+docker-compose.yml                      # Docker Compose 一键部署编排
+docker/
+└── entrypoint.sh                       # 容器入口（启动 Xvfb、持久化 Steam 会话并 exec 托管 PID 1）
 src/
-├── StardewHeadlessServer.Core/         # 纯逻辑核心（server.json 配置加载、管理员/白名单、备份、指令解析）
+├── StardewHeadlessServer.Core/         # 纯逻辑核心（server.json 配置加载、SteamCMD 安装器、管理员/白名单、备份、指令解析）
 └── StardewHeadlessServer/              # 纯 C# 单文件入口、动态程序集/原生库解析、内存 IL 织入与 DedicatedServer 托管
 tests/
 └── StardewHeadlessServer.Tests/        # xUnit 单元测试
@@ -72,7 +76,50 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 
 Windows 下直接双击 `stardew-headless.exe` 或在终端执行 `.\stardew-headless.exe` 即可。
 
-> **Linux 无桌面服务器提示**：若 `DISPLAY` 与 `WAYLAND_DISPLAY` 均为空且 MonoGame/SDL 初始化 OpenGL 上下文失败，可使用 `xvfb-run -a ./stardew-headless` 或配合 `LIBGL_ALWAYS_SOFTWARE=1` 启动。
+> **Linux 无桌面服务器提示**：若 `DISPLAY` 与 `WAYLAND_DISPLAY` 均为空且 MonoGame/SDL 初始化 OpenGL 上下文失败，可使用 `xvfb-run -a ./stardew-headless` 或配合 `LIBGL_ALWAYS_SOFTWARE=1` 启动；也推荐直接使用下文 **Docker 一键部署**。
+
+## 无 Steam 客户端部署（内置 SteamCMD 自动拉取/更新）
+
+无需在服务器上安装桌面版 Steam 客户端，程序内置跨平台 `SteamCMD` 引导与拉取功能（AppID `413150`；因正版游戏版权要求，首次初始化仍需使用已购正版的 Steam 账号登录一次，之后凭证会由 `SteamCMD` 缓存复用）：
+
+```bash
+# 1. 仅拉取/校验正版游戏文件到 ./game 后退出（首次交互终端输入密码与 Steam Guard 验证码）
+./stardew-headless --install-game --steam-user "你的Steam用户名"
+
+# 2. 启动服务器（自动优先使用 ./game 中的正版文件）
+./stardew-headless
+
+# 3. 后续游戏更新时，可在启动前强制校验更新
+./stardew-headless --update-game
+```
+
+也可以直接在 `server.json` 中启用 `steamCmd` 自动管理：
+
+- `steamCmd.enabled`：设为 `true` 时，若检测不到游戏目录将自动拉取；
+- `steamCmd.autoUpdateOnStart`：设为 `true` 时每次启动自动检查更新；
+- `steamCmd.autoBootstrap`：本机未安装 `steamcmd` 时自动从 Valve 官方地址下载解压至 `toolDir`（默认 `./steamcmd`）；
+- `steamCmd.installDir`：游戏拉取目录（默认 `./game`）；
+- `steamCmd.username`：正版 Steam 用户名（也可通过 `STEAM_USERNAME` 传入；**密码与一次性验证码仅可通过环境变量 `STEAM_PASSWORD` / `STEAM_GUARD_CODE` 或终端交互传入，绝不写入配置文件或日志**）。
+
+## Docker 一键部署（Linux VPS 推荐）
+
+仓库提供开箱即用的 [`Dockerfile`](Dockerfile)（`linux/amd64`，内置 `Xvfb` + Mesa 软件渲染 + 32 位 `SteamCMD`）与 [`docker-compose.yml`](docker-compose.yml)，所有配置、存档、备份、游戏文件与 Steam 会话均持久化在 `./data` 卷中：
+
+```bash
+# 1. 首次交互登录并拉取正版游戏到 ./data/game（凭证缓存于 ./data/steam-home）
+docker compose run --rm stardew-server --install-game
+
+# 2. 后台启动服务器（UDP 24642）
+docker compose up -d
+
+# 3. 接入控制台输入命令（Ctrl+P 再 Ctrl+Q 脱离，不停止容器）
+docker attach stardew-headless
+
+# 4. 优雅存盘停服（SIGTERM 直达 PID 1，标准退出码 0）
+docker compose stop
+```
+
+> 本地开发验证时，先发布 `dist/linux-x64/stardew-headless`，再将 `docker-compose.yml` 中的 `target` 改为 `from-local`（或直接运行 `docker build --platform linux/amd64 --target from-local -t stardew-headless:local .`）。
 
 ## `server.json` 配置文件说明
 
@@ -100,6 +147,18 @@ Windows 下直接双击 `stardew-headless.exe` 或在终端执行 `.\stardew-hea
     "ids": [],
     "names": []
   },
+  "steamCmd": {
+    "enabled": false,
+    "autoUpdateOnStart": false,
+    "autoBootstrap": true,
+    "executablePath": "",
+    "toolDir": "./steamcmd",
+    "installDir": "./game",
+    "appId": 413150,
+    "username": "",
+    "validate": true,
+    "platform": "auto"
+  },
   "verbose": false
 }
 ```
@@ -120,6 +179,15 @@ Windows 下直接双击 `stardew-headless.exe` 或在终端执行 `.\stardew-hea
 | `admins.ids` / `admins.names` | `[]` | 预设管理员 64 位 ID / 角色名（角色名首次进服自动绑定 ID 到 `admins.json`） |
 | `whitelist.enabled` | `null` | `true`/`false` 强制开关白名单，`null` 沿用 `whitelist.json`（默认关闭） |
 | `whitelist.ids` / `whitelist.names` | `[]` | 预设白名单玩家 ID / 角色名（首次进服自动绑定 ID 到 `whitelist.json`） |
+| `steamCmd.enabled` | `false` | 缺失游戏目录时是否自动调用 SteamCMD 拉取 |
+| `steamCmd.autoUpdateOnStart` | `false` | 启用 SteamCMD 时是否在每次启动检查游戏更新 |
+| `steamCmd.autoBootstrap` | `true` | 本机缺失 `steamcmd` 时是否自动从 Valve 官方地址下载 |
+| `steamCmd.executablePath` | `""` | 可选：显式指定 `steamcmd` 可执行文件路径或命令名 |
+| `steamCmd.toolDir` / `installDir` | `"./steamcmd"` / `"./game"` | 自动引导 `steamcmd` 与游戏安装目录（相对配置文件解析） |
+| `steamCmd.appId` | `413150` | Steam AppID（正版《星露谷物语》为 `413150`） |
+| `steamCmd.username` | `""` | Steam 用户名（也可使用 `STEAM_USERNAME`） |
+| `steamCmd.validate` | `true` | 拉取/更新时是否执行完整性校验 |
+| `steamCmd.platform` | `"auto"` | 目标平台（`auto` / `linux` / `windows` / `macos` / `native`） |
 | `verbose` | `false` | 是否输出详细调试日志 |
 
 > 仍保留可选 CLI 覆盖参数（如 `--port`、`--game-dir`、`--save-dir`、`--admin`、`--admin-name`、`--whitelist`、`--verbose` 等），优先级高于 `server.json`，便于临时调试；运行 `./stardew-headless --help` 查看完整清单。

@@ -1,0 +1,30 @@
+services:
+  stardew-server:
+    platform: linux/amd64
+    build:
+      context: .
+      # 默认从 GitHub Releases 拉取发行版；本地构建时改为 from-local 并先发布 dist/linux-x64/stardew-headless
+      target: from-release
+      args:
+        GITHUB_REPO: Zennho/StardewHeadlessServer
+        RELEASE_VERSION: v1.1.0
+    container_name: stardew-headless
+    ports:
+      - "24642:24642/udp"
+    volumes:
+      - ./data:/data
+    environment:
+      # 首次部署请填写你已购买正版《星露谷物语》的 Steam 用户名，并运行:
+      #   docker compose run --rm stardew-server --install-game
+      # 完成一次交互登录与 Steam Guard 验证（凭证会持久缓存在 ./data/steam-home）。
+      # 切勿将密码或一次性验证码固化在本文件中。
+      STEAM_USERNAME: ""
+      STEAMCMD_ENABLED: "true"
+      STEAMCMD_AUTO_UPDATE: "false"
+      STEAM_INSTALL_DIR: "/data/game"
+      STEAMCMD_DIR: "/data/steamcmd"
+      STEAMCMD_PATH: "/opt/steamcmd/steamcmd.sh"
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+    stop_grace_period: 30s

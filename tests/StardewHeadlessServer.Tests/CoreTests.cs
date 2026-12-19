@@ -356,4 +356,138 @@ public class CoreTests
             }
         }
     }
+
+    [Fact]
+    public void ServerConfig_SteamCmd_AutoCreatesAndLoadsWithEnvOverrides()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"sd_steam_env_{Guid.NewGuid():N}");
+        var prevEnabled = Environment.GetEnvironmentVariable("STEAMCMD_ENABLED");
+        var prevInstall = Environment.GetEnvironmentVariable("STEAM_INSTALL_DIR");
+        var prevUser = Environment.GetEnvironmentVariable("STEAM_USERNAME");
+        try
+        {
+            // 先验证默认生成的 server.json 包含 steamCmd 节点
+            var initCfg = ServerConfig.LoadFromConfigAndArgs(new[] { "--init-config" }, tmp);
+            var json = File.ReadAllText(initCfg.ConfigPath);
+            Assert.Contains("\"steamCmd\"", json);
+            Assert.Contains("\"appId\": 413150", json);
+
+            // 再验证环境变量覆盖及相对路径锚定
+            Environment.SetEnvironmentVariable("STEAMCMD_ENABLED", "true");
+            Environment.SetEnvironmentVariable("STEAM_INSTALL_DIR", "./custom-game");
+            Environment.SetEnvironmentVariable("STEAM_USERNAME", "SteamTester");
+
+            var cfg = ServerConfig.LoadFromConfigAndArgs(Array.Empty<string>(), tmp);
+            Assert.True(cfg.SteamCmd.Enabled);
+            Assert.Equal("SteamTester", cfg.SteamCmd.Username);
+            Assert.Equal(Path.GetFullPath(Path.Combine(tmp, "custom-game")), cfg.SteamCmd.InstallDir);
+            Assert.Equal(Path.GetFullPath(Path.Combine(tmp, "steamcmd")), cfg.SteamCmd.ToolDir);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("STEAMCMD_ENABLED", prevEnabled);
+            Environment.SetEnvironmentVariable("STEAM_INSTALL_DIR", prevInstall);
+            Environment.SetEnvironmentVariable("STEAM_USERNAME", prevUser);
+            if (Directory.Exists(tmp))
+            {
+                Directory.Delete(tmp, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void ServerConfig_SteamCmd_CliFlagsAndLocalGameDirAutoDiscovery()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"sd_steam_cli_{Guid.NewGuid():N}");
+        try
+        {
+            var gameDir = Path.Combine(tmp, "game");
+            Directory.CreateDirectory(gameDir);
+            File.WriteAllText(Path.Combine(gameDir, "Stardew Valley.dll"), string.Empty);
+
+            var cfgInstall = ServerConfig.LoadFromConfigAndArgs(
+                new[] { "--install-game", "--steam-user", "OwnerAcc" },
+                tmp);
+            Assert.True(cfgInstall.InstallGameOnly);
+            Assert.True(cfgInstall.SteamCmd.Enabled);
+            Assert.Equal("OwnerAcc", cfgInstall.SteamCmd.Username);
+            Assert.Equal(Path.GetFullPath(gameDir), cfgInstall.GameDir);
+
+            var cfgUpdate = ServerConfig.LoadFromConfigAndArgs(new[] { "--update-game" }, tmp);
+            Assert.True(cfgUpdate.ForceUpdateGame);
+            Assert.True(cfgUpdate.SteamCmd.Enabled);
+        }
+        finally
+        {
+            if (Directory.Exists(tmp))
+            {
+                Directory.Delete(tmp, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void SteamCmdInstaller_BuildArguments_AndSanitizedLog()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"sd_steam_args_{Guid.NewGuid():N}");
+        var cfg = new SteamCmdConfig
+        {
+            AppId = 413150,
+            Platform = "linux",
+            Validate = true
+        };
+        var args = SteamCmdInstaller.BuildArguments(cfg, tmpDir, "my_user", "s3cr3tPass!", "G9X7K");
+
+        Assert.Equal(new[]
+        {
+            "+@sSteamCmdForcePlatformType", "linux",
+            "+force_install_dir", Path.GetFullPath(tmpDir),
+            "+login", "my_user", "s3cr3tPass!", "G9X7K",
+            "+app_update", "413150", "validate",
+            "+quit"
+        }, args);
+
+        var safeLog = SteamCmdInstaller.FormatSafeCommandForLog("/opt/steamcmd/steamcmd.sh", args);
+        Assert.Contains("+login my_user *** ***", safeLog);
+        Assert.DoesNotContain("s3cr3tPass!", safeLog);
+        Assert.DoesNotContain("G9X7K", safeLog);
+    }
+
+    [Fact]
+    public void SteamCmdInstaller_ResolvePlatformType_ValidatesValues()
+    {
+        Assert.Equal("linux", SteamCmdInstaller.ResolvePlatformType("linux"));
+        Assert.Equal("windows", SteamCmdInstaller.ResolvePlatformType("WINDOWS"));
+        Assert.Equal("macos", SteamCmdInstaller.ResolvePlatformType("MacOS"));
+        Assert.Null(SteamCmdInstaller.ResolvePlatformType("native"));
+        var auto = SteamCmdInstaller.ResolvePlatformType("auto");
+        Assert.True(auto is "linux" or "windows" or "macos");
+        Assert.Throws<ArgumentException>(() => SteamCmdInstaller.ResolvePlatformType("freebsd"));
+    }
+
+    [Fact]
+    public void ServerConfig_SteamCmd_RejectsInvalidAppIdOrPlatform()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"sd_steam_bad_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var badAppId = Path.Combine(tmp, "bad_app.json");
+            File.WriteAllText(badAppId, """{ "steamCmd": { "appId": 0 } }""");
+            Assert.Throws<ArgumentException>(() =>
+                ServerConfig.LoadFromConfigAndArgs(new[] { "-c", badAppId }, tmp));
+
+            var badPlat = Path.Combine(tmp, "bad_plat.json");
+            File.WriteAllText(badPlat, """{ "steamCmd": { "platform": "solaris" } }""");
+            Assert.Throws<ArgumentException>(() =>
+                ServerConfig.LoadFromConfigAndArgs(new[] { "-c", badPlat }, tmp));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp))
+            {
+                Directory.Delete(tmp, recursive: true);
+            }
+        }
+    }
 }
