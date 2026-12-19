@@ -76,7 +76,7 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 
 Windows 下直接双击 `stardew-headless.exe` 或在终端执行 `.\stardew-headless.exe` 即可。
 
-> **Linux 无桌面服务器提示**：若 `DISPLAY` 与 `WAYLAND_DISPLAY` 均为空且 MonoGame/SDL 初始化 OpenGL 上下文失败，可使用 `xvfb-run -a ./stardew-headless` 或配合 `LIBGL_ALWAYS_SOFTWARE=1` 启动；也推荐直接使用下文 **Docker 一键部署**。
+> **Linux 无桌面服务器提示**：只要已安装 `xvfb` 与 Mesa（如 Ubuntu/Debian：`sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libgl1`），可直接运行 `./stardew-headless`，程序会自动在后台托管 `Xvfb` + `LIBGL_ALWAYS_SOFTWARE=1` 并在停服时回收，无需手动套 `xvfb-run`；未安装 `Xvfb` 时将尝试 `SDL_VIDEODRIVER=offscreen` 并给出清晰安装指引。也推荐直接使用下文 **Docker 一键部署**。
 
 ## 无 Steam 客户端部署（内置 SteamCMD 自动拉取/更新）
 

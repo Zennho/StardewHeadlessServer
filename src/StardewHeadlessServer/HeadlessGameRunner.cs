@@ -348,6 +348,14 @@ public sealed class HeadlessGameRunner : GameRunner
             ServerRuntimeState.LogWarn($"断开客户端连接时发生告警: {ex.Message}");
         }
         ServerRuntimeState.LogInfo("StardewHeadlessServer 已停止。");
+        try
+        {
+            ServerRuntimeState.CleanupOnExit?.Invoke();
+        }
+        catch
+        {
+            // 忽略退出清理异常，确保进程以 0 退出
+        }
         // 原版 GameRunner.Exiting 会调用 Process.GetCurrentProcess().Kill()（退出码 137），
         // 此处已完成存盘与断连，直接以 0 正常退出便于跨平台服务托管。
         Environment.Exit(0);

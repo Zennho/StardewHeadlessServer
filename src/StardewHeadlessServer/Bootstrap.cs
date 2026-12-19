@@ -104,12 +104,10 @@ public static class Bootstrap
             return 3;
         }
 
-        if (OperatingSystem.IsLinux()
-            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))
-            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
-        {
-            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] 检测到 Linux 无桌面环境（DISPLAY/WAYLAND_DISPLAY 均为空）。若 OpenGL 初始化失败，请使用 `xvfb-run -a ./stardew-headless` 或设置 LIBGL_ALWAYS_SOFTWARE=1。");
-        }
+        var displaySession = LinuxDisplayHelper.EnsureLinuxDisplay(
+            msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"),
+            msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}"));
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => displaySession.Dispose();
 
         _gameDir = Path.GetFullPath(cfg.GameDir);
         if (OperatingSystem.IsWindows())
@@ -118,7 +116,19 @@ public static class Bootstrap
         }
 
         InstallDynamicResolvers();
-        return HostEntry.RunGameHost(cfg, _gameDir);
+        try
+        {
+            return HostEntry.RunGameHost(cfg, _gameDir, displaySession.Dispose);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] 服务器启动/运行发生致命异常: {ex}");
+            return 1;
+        }
+        finally
+        {
+            displaySession.Dispose();
+        }
     }
 
     private static string ResolveExecutableDirectory()
@@ -303,9 +313,10 @@ public static class Bootstrap
 internal static class HostEntry
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static int RunGameHost(ServerConfig cfg, string gameDir)
+    internal static int RunGameHost(ServerConfig cfg, string gameDir, Action? onExitCleanup = null)
     {
         ServerRuntimeState.Config = cfg;
+        ServerRuntimeState.CleanupOnExit = onExitCleanup;
         ServerRuntimeState.Admins = AdminStore.LoadAndMerge(cfg.SaveDir, cfg.AdminIds, cfg.AdminNames);
         ServerRuntimeState.Whitelist = WhitelistStore.LoadAndMerge(
             cfg.SaveDir,
@@ -339,8 +350,32 @@ internal static class HostEntry
             $"正在启动 StardewHeadlessServer (GameDir={gameDir}, SaveDir={Path.GetFullPath(cfg.SaveDir)})...");
         using var runner = new HeadlessGameRunner();
         StardewValley.GameRunner.instance = runner;
-        runner.Run();
-        return 0;
+        try
+        {
+            runner.Run();
+            return 0;
+        }
+        catch (Microsoft.Xna.Framework.Graphics.NoSuitableGraphicsDeviceException ex)
+        {
+            ServerRuntimeState.LogError($"图形上下文初始化失败: {ex.Message}");
+            if (ex.InnerException != null)
+            {
+                ServerRuntimeState.LogError($"内部原因: {ex.InnerException.GetType().Name}: {ex.InnerException.Message}");
+            }
+            if (OperatingSystem.IsLinux())
+            {
+                Console.Error.WriteLine(LinuxDisplayHelper.FormatLinuxGraphicsHelpMessage());
+            }
+            try
+            {
+                onExitCleanup?.Invoke();
+            }
+            catch
+            {
+                // 忽略清理告警
+            }
+            return 5;
+        }
     }
 
     private static PosixSignalRegistration? TryRegisterPosixSignal(PosixSignal signal, string label)

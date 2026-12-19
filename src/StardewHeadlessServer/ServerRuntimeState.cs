@@ -37,6 +37,9 @@ public static class ServerRuntimeState
     /// <summary>当前已知在线真人玩家集合（用于打印上下线日志）。</summary>
     public static HashSet<long> KnownOnlineFarmers { get; } = new();
 
+    /// <summary>优雅停服退出前执行的宿主清理回调（如关闭内置托管 Xvfb）。</summary>
+    public static Action? CleanupOnExit { get; set; }
+
     private static readonly FieldInfo? MultiplayerField =
         typeof(Game1).GetField("multiplayer", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static);
 

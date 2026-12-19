@@ -490,4 +490,56 @@ public class CoreTests
             }
         }
     }
+
+    [Fact]
+    public void LinuxDisplayHelper_FindFreeDisplayNumber_SkipsOccupiedLockFiles()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"sd_xvfb_lock_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            File.WriteAllText(Path.Combine(tmp, ".X99-lock"), "1234\n");
+            Assert.Equal(100, LinuxDisplayHelper.FindFreeDisplayNumber(99, 110, tmp));
+
+            var unixDir = Path.Combine(tmp, ".X11-unix");
+            Directory.CreateDirectory(unixDir);
+            File.WriteAllText(Path.Combine(unixDir, "X100"), string.Empty);
+            Assert.Equal(101, LinuxDisplayHelper.FindFreeDisplayNumber(99, 110, tmp));
+        }
+        finally
+        {
+            if (Directory.Exists(tmp))
+            {
+                Directory.Delete(tmp, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void LinuxDisplayHelper_EnsureLinuxDisplay_NoOpWhenDisplayAlreadySet()
+    {
+        var prevDisplay = Environment.GetEnvironmentVariable("DISPLAY");
+        try
+        {
+            Environment.SetEnvironmentVariable("DISPLAY", ":42");
+            using var session = LinuxDisplayHelper.EnsureLinuxDisplay(_ => { }, _ => { });
+            Assert.Null(session.DisplayNumber);
+            Assert.False(session.UsedOffscreenFallback);
+            Assert.Equal(":42", Environment.GetEnvironmentVariable("DISPLAY"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("DISPLAY", prevDisplay);
+        }
+    }
+
+    [Fact]
+    public void LinuxDisplayHelper_FormatHelpMessage_ContainsDistroCommands()
+    {
+        var help = LinuxDisplayHelper.FormatLinuxGraphicsHelpMessage();
+        Assert.Contains("xvfb", help);
+        Assert.Contains("apt-get", help);
+        Assert.Contains("dnf", help);
+        Assert.Contains("pacman", help);
+    }
 }
