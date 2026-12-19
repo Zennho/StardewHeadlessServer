@@ -1,0 +1,20 @@
+[package]
+name = "server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "stardew-server"
+path = "src/main.rs"
+
+[dependencies]
+lidgren.workspace = true
+netcode.workspace = true
+protocol.workspace = true
+world.workspace = true
+tokio.workspace = true
+clap.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+anyhow.workspace = true

@@ -1,0 +1,23 @@
+{
+  "gameDir": "",
+  "port": 24642,
+  "farmName": "Stardew",
+  "hostName": "ServerHost",
+  "farmType": 0,
+  "startingCabins": 3,
+  "cabinsSeparate": false,
+  "saveDir": "./saves",
+  "saveName": null,
+  "maxPlayers": 8,
+  "maxBackups": 28,
+  "admins": {
+    "ids": [],
+    "names": []
+  },
+  "whitelist": {
+    "enabled": null,
+    "ids": [],
+    "names": []
+  },
+  "verbose": false
+}

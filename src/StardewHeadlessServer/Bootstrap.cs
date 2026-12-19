@@ -1,0 +1,440 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Loader;
+using System.Threading;
+using StardewHeadlessServer.Core;
+
+namespace StardewHeadlessServer;
+
+/// <summary>
+/// 纯 C# 跨平台单文件启动入口。
+/// 本类严禁直接引用任何游戏/MonoGame/Harmony 类型，确保在注册动态解析器前不会触发缺失程序集异常。
+/// </summary>
+public static class Bootstrap
+{
+    private static string _gameDir = string.Empty;
+    private static string _exeDir = string.Empty;
+    private static bool _resolverInstalled;
+
+    /// <summary>
+    /// 可执行文件唯一入口（macOS / Linux / Windows 通用）。
+    /// </summary>
+    public static int Main(string[] args)
+    {
+        // 必须在任何 SDL / MonoGame 类型加载前设置无头音频与后台运行环境变量
+        Environment.SetEnvironmentVariable("SDL_AUDIODRIVER", "dummy");
+        if (OperatingSystem.IsMacOS())
+        {
+            Environment.SetEnvironmentVariable("SDL_HINT_MAC_BACKGROUND_APP", "1");
+        }
+
+        _exeDir = ResolveExecutableDirectory();
+
+        ServerConfig cfg;
+        try
+        {
+            cfg = ServerConfig.LoadFromConfigAndArgs(args, _exeDir);
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"配置错误: {ex.Message}");
+            Console.Error.WriteLine("使用 --help 查看用法，或运行 --init-config 生成默认 server.json。");
+            return 2;
+        }
+
+        if (cfg.ShowHelp)
+        {
+            Console.WriteLine(ServerConfig.FormatUsage());
+            return 0;
+        }
+
+        if (cfg.ConfigAutoCreated)
+        {
+            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 已自动生成默认配置文件: {cfg.ConfigPath}");
+        }
+        if (cfg.InitConfigOnly)
+        {
+            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 配置文件已就绪，请按需编辑后直接运行本程序启动。");
+            return 0;
+        }
+
+        if (string.IsNullOrWhiteSpace(cfg.GameDir)
+            || !Directory.Exists(cfg.GameDir)
+            || !File.Exists(Path.Combine(cfg.GameDir, "Stardew Valley.dll")))
+        {
+            Console.Error.WriteLine($"未找到正版游戏程序集目录: {cfg.GameDir}");
+            Console.Error.WriteLine($"请在配置文件 {cfg.ConfigPath} 的 \"gameDir\" 字段中填写正版《星露谷物语》安装目录，例如:");
+            Console.Error.WriteLine("  macOS:   \"~/Library/Application Support/Steam/steamapps/common/Stardew Valley/Contents/MacOS\"");
+            Console.Error.WriteLine("  Linux:   \"~/.local/share/Steam/steamapps/common/Stardew Valley\"");
+            Console.Error.WriteLine("  Windows: \"C:\\\\Program Files (x86)\\\\Steam\\\\steamapps\\\\common\\\\Stardew Valley\"");
+            Console.Error.WriteLine("也可通过环境变量 STARDEW_GAME_DIR 或参数 --game-dir 临时指定。");
+            return 3;
+        }
+
+        if (OperatingSystem.IsLinux()
+            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("DISPLAY"))
+            && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")))
+        {
+            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] 检测到 Linux 无桌面环境（DISPLAY/WAYLAND_DISPLAY 均为空）。若 OpenGL 初始化失败，请使用 `xvfb-run -a ./stardew-headless` 或设置 LIBGL_ALWAYS_SOFTWARE=1。");
+        }
+
+        _gameDir = Path.GetFullPath(cfg.GameDir);
+        if (OperatingSystem.IsWindows())
+        {
+            TrySetWindowsDllDirectory(_gameDir);
+        }
+
+        InstallDynamicResolvers();
+        return HostEntry.RunGameHost(cfg, _gameDir);
+    }
+
+    private static string ResolveExecutableDirectory()
+    {
+        var processPath = Environment.ProcessPath;
+        if (!string.IsNullOrWhiteSpace(processPath))
+        {
+            var dir = Path.GetDirectoryName(processPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                return Path.GetFullPath(dir);
+            }
+        }
+        return Path.GetFullPath(AppContext.BaseDirectory);
+    }
+
+    private static void InstallDynamicResolvers()
+    {
+        if (_resolverInstalled)
+        {
+            return;
+        }
+        _resolverInstalled = true;
+
+        // 托管程序集动态解析：优先返回自身、内存织入 Stardew Valley.dll，其余从游戏目录按需加载
+        AssemblyLoadContext.Default.Resolving += (_, name) =>
+        {
+            if (string.IsNullOrEmpty(name.Name))
+            {
+                return null;
+            }
+            var selfAsm = typeof(Bootstrap).Assembly;
+            if (string.Equals(name.Name, selfAsm.GetName().Name, StringComparison.OrdinalIgnoreCase))
+            {
+                return selfAsm;
+            }
+            if (string.Equals(name.Name, "Stardew Valley", StringComparison.OrdinalIgnoreCase))
+            {
+                return GameAssemblyPatcher.LoadPatchedStardewAssembly(_gameDir);
+            }
+            var candidate = Path.Combine(_gameDir, name.Name + ".dll");
+            if (!File.Exists(candidate))
+            {
+                return null;
+            }
+            try
+            {
+                return AssemblyLoadContext.Default.LoadFromAssemblyPath(candidate);
+            }
+            catch (BadImageFormatException)
+            {
+                return null;
+            }
+        };
+
+        // 原生动态库跨平台解析（覆盖 macOS .dylib / Linux .so / Windows .dll）
+        AssemblyLoadContext.Default.ResolvingUnmanagedDll += (_, libraryName) =>
+        {
+            if (string.IsNullOrWhiteSpace(libraryName))
+            {
+                return IntPtr.Zero;
+            }
+            foreach (var candidatePath in EnumerateNativeLibraryCandidates(libraryName))
+            {
+                if (File.Exists(candidatePath) && NativeLibrary.TryLoad(candidatePath, out var handle))
+                {
+                    return handle;
+                }
+            }
+            return IntPtr.Zero;
+        };
+    }
+
+    private static IEnumerable<string> EnumerateNativeLibraryCandidates(string libraryName)
+    {
+        var searchDirs = new List<string> { _gameDir };
+        var lib64 = Path.Combine(_gameDir, "lib64");
+        if (Directory.Exists(lib64))
+        {
+            searchDirs.Add(lib64);
+        }
+        var rid = RuntimeInformation.RuntimeIdentifier;
+        if (!string.IsNullOrEmpty(rid))
+        {
+            var ridNative = Path.Combine(_gameDir, "runtimes", rid, "native");
+            if (Directory.Exists(ridNative))
+            {
+                searchDirs.Add(ridNative);
+            }
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            var frameworks = Path.GetFullPath(Path.Combine(_gameDir, "..", "Frameworks"));
+            if (Directory.Exists(frameworks))
+            {
+                searchDirs.Add(frameworks);
+            }
+        }
+
+        var fileNames = BuildPlatformLibraryFileNames(libraryName);
+        foreach (var dir in searchDirs)
+        {
+            foreach (var fileName in fileNames)
+            {
+                yield return Path.Combine(dir, fileName);
+            }
+        }
+    }
+
+    private static List<string> BuildPlatformLibraryFileNames(string libraryName)
+    {
+        var names = new List<string> { libraryName };
+        var bare = libraryName;
+        if (bare.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
+            || bare.EndsWith(".dylib", StringComparison.OrdinalIgnoreCase)
+            || bare.EndsWith(".so", StringComparison.OrdinalIgnoreCase))
+        {
+            bare = Path.GetFileNameWithoutExtension(bare);
+        }
+        var withLib = bare.StartsWith("lib", StringComparison.OrdinalIgnoreCase) ? bare : "lib" + bare;
+        var withoutLib = bare.StartsWith("lib", StringComparison.OrdinalIgnoreCase) ? bare[3..] : bare;
+
+        void Add(string s)
+        {
+            if (!names.Contains(s, StringComparer.Ordinal))
+            {
+                names.Add(s);
+            }
+        }
+
+        if (OperatingSystem.IsMacOS())
+        {
+            Add(bare + ".dylib");
+            Add(withLib + ".dylib");
+            Add(withoutLib + ".dylib");
+            if (withoutLib.Equals("SDL2", StringComparison.OrdinalIgnoreCase))
+            {
+                Add("libSDL2-2.0.0.dylib");
+            }
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            Add(bare + ".so");
+            Add(withLib + ".so");
+            Add(withoutLib + ".so");
+            Add(withLib + ".so.0");
+            Add(withLib + ".so.1");
+            if (withoutLib.Equals("SDL2", StringComparison.OrdinalIgnoreCase))
+            {
+                Add("libSDL2-2.0.so.0");
+            }
+        }
+        else if (OperatingSystem.IsWindows())
+        {
+            Add(bare + ".dll");
+            Add(withLib + ".dll");
+            Add(withoutLib + ".dll");
+        }
+        return names;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void TrySetWindowsDllDirectory(string dir)
+    {
+        try
+        {
+            SetDllDirectory(dir);
+        }
+        catch
+        {
+            // 非关键兜底调用失败时继续依赖 ResolvingUnmanagedDll
+        }
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool SetDllDirectory(string lpPathName);
+}
+
+/// <summary>
+/// 与引导入口隔离的游戏宿主启动器（仅在动态解析器安装后才会被 JIT 编译与加载）。
+/// </summary>
+internal static class HostEntry
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static int RunGameHost(ServerConfig cfg, string gameDir)
+    {
+        ServerRuntimeState.Config = cfg;
+        ServerRuntimeState.Admins = AdminStore.LoadAndMerge(cfg.SaveDir, cfg.AdminIds, cfg.AdminNames);
+        ServerRuntimeState.Whitelist = WhitelistStore.LoadAndMerge(
+            cfg.SaveDir,
+            cfg.WhitelistEnabled,
+            cfg.WhitelistIds,
+            cfg.WhitelistNames);
+
+        Environment.CurrentDirectory = gameDir;
+        Directory.CreateDirectory(ServerRuntimeState.GetSavesDirectory());
+
+        // 注册 Ctrl+C 优雅退出
+        Console.CancelKeyPress += (_, e) =>
+        {
+            e.Cancel = true;
+            ServerRuntimeState.LogInfo("收到 Ctrl+C，请求保存并优雅停服...");
+            ServerRuntimeState.ShutdownRequested = true;
+        };
+
+        using var sigInt = TryRegisterPosixSignal(PosixSignal.SIGINT, "SIGINT");
+        using var sigTerm = TryRegisterPosixSignal(PosixSignal.SIGTERM, "SIGTERM");
+
+        ServerRuntimeState.LogInfo($"已加载配置文件: {cfg.ConfigPath}");
+        // 必须在任何游戏类型静态初始化前先绑定 HeadlessHooks 回调
+        HeadlessPatches.ApplyAll();
+        ConfigureTitleContainer(gameDir);
+        SuppressSdlWindowShow();
+        InstallNullSdkHelper();
+        StartConsoleReaderThread();
+
+        ServerRuntimeState.LogInfo(
+            $"正在启动 StardewHeadlessServer (GameDir={gameDir}, SaveDir={Path.GetFullPath(cfg.SaveDir)})...");
+        using var runner = new HeadlessGameRunner();
+        StardewValley.GameRunner.instance = runner;
+        runner.Run();
+        return 0;
+    }
+
+    private static PosixSignalRegistration? TryRegisterPosixSignal(PosixSignal signal, string label)
+    {
+        try
+        {
+            return PosixSignalRegistration.Create(signal, ctx =>
+            {
+                ctx.Cancel = true;
+                ServerRuntimeState.LogInfo($"收到 {label}，请求保存并优雅停服...");
+                ServerRuntimeState.ShutdownRequested = true;
+            });
+        }
+        catch (PlatformNotSupportedException)
+        {
+            return null;
+        }
+    }
+
+    private static void ConfigureTitleContainer(string gameDir)
+    {
+        try
+        {
+            // macOS Steam 版资源位于 ../Resources/Content；Linux/Windows 位于 gameDir/Content
+            var macResourcesDir = Path.GetFullPath(Path.Combine(gameDir, "..", "Resources"));
+            var targetLocation = Directory.Exists(Path.Combine(macResourcesDir, "Content"))
+                ? macResourcesDir
+                : gameDir;
+
+            var tcType = typeof(Microsoft.Xna.Framework.TitleContainer);
+            var prop = tcType.GetProperty("Location", BindingFlags.Public | BindingFlags.Static);
+            if (prop != null && prop.CanWrite)
+            {
+                prop.SetValue(null, targetLocation);
+            }
+            else
+            {
+                var field = tcType.GetField("<Location>k__BackingField", BindingFlags.NonPublic | BindingFlags.Static);
+                field?.SetValue(null, targetLocation);
+            }
+            ServerRuntimeState.LogInfo($"TitleContainer.Location = {targetLocation}");
+        }
+        catch (Exception ex)
+        {
+            ServerRuntimeState.LogWarn($"设置 TitleContainer.Location 失败: {ex.Message}");
+        }
+    }
+
+    private static void SuppressSdlWindowShow()
+    {
+        try
+        {
+            var mgAsm = typeof(Microsoft.Xna.Framework.Game).Assembly;
+            var windowType = mgAsm.GetType("Sdl+Window");
+            var showField = windowType?.GetField("Show", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            if (showField == null)
+            {
+                ServerRuntimeState.LogWarn("未找到 MonoGame Sdl+Window.Show 字段，窗口可能短暂可见。");
+                return;
+            }
+            var noopMethod = typeof(HostEntry).GetMethod(nameof(NoopShowWindow), BindingFlags.NonPublic | BindingFlags.Static)!;
+            var noopDelegate = Delegate.CreateDelegate(showField.FieldType, noopMethod);
+            showField.SetValue(null, noopDelegate);
+            ServerRuntimeState.LogInfo("已禁用 Sdl+Window.Show（窗口保持永久隐藏）。");
+        }
+        catch (Exception ex)
+        {
+            ServerRuntimeState.LogWarn($"禁用 Sdl+Window.Show 失败: {ex.Message}");
+        }
+    }
+
+    private static void NoopShowWindow(IntPtr _window)
+    {
+    }
+
+    private static void InstallNullSdkHelper()
+    {
+        try
+        {
+            var sdkField = typeof(StardewValley.Program).GetField("_sdk", BindingFlags.NonPublic | BindingFlags.Static);
+            if (sdkField == null)
+            {
+                ServerRuntimeState.LogWarn("未找到 Program._sdk 字段，无法替换为 NullSDKHelper。");
+                return;
+            }
+            var nullSdk = new StardewValley.SDKs.NullSDKHelper();
+            sdkField.SetValue(null, nullSdk);
+            ServerRuntimeState.LogInfo("已注入 NullSDKHelper（与 Steam 客户端完全隔离，支持同机双开直连）。");
+        }
+        catch (Exception ex)
+        {
+            ServerRuntimeState.LogWarn($"注入 NullSDKHelper 失败: {ex.Message}");
+        }
+    }
+
+    private static void StartConsoleReaderThread()
+    {
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                while (!ServerRuntimeState.ShutdownRequested)
+                {
+                    var line = Console.ReadLine();
+                    if (line == null)
+                    {
+                        break;
+                    }
+                    if (!string.IsNullOrWhiteSpace(line))
+                    {
+                        ServerRuntimeState.PendingConsoleCommands.Enqueue(line);
+                    }
+                }
+            }
+            catch
+            {
+                // 忽略后台非交互标准输入关闭异常
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "StardewHeadlessConsole"
+        };
+        thread.Start();
+    }
+}

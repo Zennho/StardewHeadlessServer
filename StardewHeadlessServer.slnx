@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/StardewHeadlessServer.Core/StardewHeadlessServer.Core.csproj" />
+    <Project Path="src/StardewHeadlessServer/StardewHeadlessServer.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj" />
+  </Folder>
+</Solution>

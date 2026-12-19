@@ -1,0 +1,8 @@
+bin/
+obj/
+dist/
+saves/
+legacy-rust/target/
+.DS_Store
+*.user
+*.suo
