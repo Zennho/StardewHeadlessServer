@@ -1,6 +1,6 @@
 # StardewHeadlessServer — 《星露谷物语》1.6.15 纯 C# 跨平台独立无头服务器
 
-本项目采用 **路线 B（基于正版 `.NET 6.0` 程序集的纯 C# 独立无头宿主）**，完整复用《星露谷物语》`1.6.15` 原版游戏引擎，提供 **100% 原版完整玩法**（农耕、NPC 日程与商店、建筑与联机小屋、矿洞战斗、钓鱼采集、社区中心献祭、节日、互斥锁与原版 XML 存档）。
+本项目是基于正版 `.NET 6.0` 程序集的纯 C# 独立无头宿主，完整复用《星露谷物语》`1.6.15` 原版游戏引擎，提供 **100% 原版完整玩法**（农耕、NPC 日程与商店、建筑与联机小屋、矿洞战斗、钓鱼采集、社区中心献祭、节日、互斥锁与原版 XML 存档）。
 
 启动入口为 **纯 C# 跨平台单文件自包含二进制（零 C/C++ 启动器、零 Shell 脚本依赖）**，支持 **macOS (`osx-x64`) / Linux (`linux-x64`) / Windows (`win-x64`)**，所有运行参数通过 **`server.json` 配置文件**管理：
 
@@ -10,7 +10,7 @@
 - **跨平台自动探测游戏目录**：支持 `server.json` 的 `gameDir` 字段、环境变量 `STARDEW_GAME_DIR`、Steam `libraryfolders.vdf` 解析及 macOS/Linux/Windows 默认路径。
 - **独立存档目录隔离与长期运维**：XML 存档位于 `<saveDir>/Saves`，支持每日自动 ZIP 备份与轮转清理（`<saveDir>/backups`）、管理员（`admins.json`）、白名单（`whitelist.json`）、封禁/解封、主农舍升级及 `NamingMenu`/`QuestionEvent` 防卡死兜底。
 
-> 说明：早先探索的纯 Rust Clean-Room 协议栈原型（路线 A）与协议逆向工具保留在 [`legacy-rust/`](legacy-rust/) 目录，协议文档保留在 [`docs/`](docs/)。
+> 协议与架构逆向文档位于 [`docs/`](docs/)。
 
 ## 目录结构
 
@@ -23,7 +23,6 @@ src/
 tests/
 └── StardewHeadlessServer.Tests/        # xUnit 单元测试
 docs/                                   # 1.6.15 协议与架构逆向文档
-legacy-rust/                            # 归档的路线 A Rust 原型与离线抓包/解码工具
 ```
 
 ## 快速构建与发布（三平台单文件）

@@ -1,8 +1,51 @@
+# .NET / C# 构建与测试产物
 bin/
 obj/
+[Dd]ebug/
+[Rr]elease/
+out/
+artifacts/
+TestResults/
+*.pdb
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+
+# 发布产物
 dist/
+publish/
+
+# 运行时配置、存档、备份与日志（保留 server.example.json）
+server.json
 saves/
-legacy-rust/target/
-.DS_Store
+Saves/
+backups/
+admins.json
+whitelist.json
+*.log
+
+# 严禁误提交正版游戏资产与原生库
+*.dll
+*.dylib
+*.so
+*.so.*
+*.xnb
+
+# IDE 与编辑器
+.vs/
+.vscode/
+.idea/
 *.user
 *.suo
+*.userosscache
+*.sln.docstates
+*.swp
+*.swo
+*~
+
+# 操作系统临时文件
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
