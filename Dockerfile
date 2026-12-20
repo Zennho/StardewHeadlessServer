@@ -12,6 +12,7 @@ RUN dpkg --add-architecture i386 \
         ca-certificates \
         curl \
         tar \
+        unzip \
         xvfb \
         xauth \
         libgl1 \
@@ -50,6 +51,7 @@ ENV STEAMCMD_ENABLED=true \
     STEAMCMD_PATH=/opt/steamcmd/steamcmd.sh \
     STEAMCMD_DIR=/data/steamcmd \
     STEAM_INSTALL_DIR=/data/game \
+    MODS_DIR=/data/mods \
     LIBGL_ALWAYS_SOFTWARE=1 \
     SDL_AUDIODRIVER=dummy
 
@@ -67,7 +69,7 @@ RUN chmod +x /app/stardew-headless
 # 目标 2（默认）：从 GitHub Releases 下载指定版本单文件二进制
 FROM runtime-base AS from-release
 ARG GITHUB_REPO=Zennho/StardewHeadlessServer
-ARG RELEASE_VERSION=v1.1.1
+ARG RELEASE_VERSION=v1.2.0
 RUN curl -fsSL "https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_VERSION}/stardew-headless-${RELEASE_VERSION}-linux-x64.tar.gz" \
         | tar -xzf - -C /tmp \
     && mv "/tmp/stardew-headless-${RELEASE_VERSION}-linux-x64/stardew-headless" /app/stardew-headless \

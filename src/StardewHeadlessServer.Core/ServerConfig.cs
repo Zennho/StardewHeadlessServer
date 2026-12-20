@@ -54,7 +54,10 @@ public sealed class ServerConfig
     /// <summary>农场类型（0=标准, 1=河边, 2=森林, 3=山顶, 4=荒野, 5=四角, 6=海滩）。</summary>
     public int FarmType { get; set; }
 
-    /// <summary>起始/最少联机小屋数量（1..=7）。</summary>
+    /// <summary>可选：1.6 扩展或 Mod 自定义农场 ID（如 "MeadowlandsFarm" 或 SVE 农场 ID；优先级高于 farmType）。</summary>
+    public string? ModFarmId { get; set; }
+
+    /// <summary>起始/最少联机小屋数量（原版 1..=7，SMAPI 模式 1..=64）。</summary>
     public int StartingCabins { get; set; } = 3;
 
     /// <summary>联机小屋是否分散放置。</summary>
@@ -96,6 +99,12 @@ public sealed class ServerConfig
     /// <summary>SteamCMD 自动拉取与更新配置。</summary>
     public SteamCmdConfig SteamCmd { get; } = new();
 
+    /// <summary>SMAPI 与 Mod 托管运行配置。</summary>
+    public ModsConfig Mods { get; } = new();
+
+    /// <summary>是否仅安装/校验 SMAPI 后退出（--install-smapi）。</summary>
+    public bool InstallSmapiOnly { get; set; }
+
     /// <summary>是否仅通过 SteamCMD 拉取/更新游戏文件后退出（--install-game）。</summary>
     public bool InstallGameOnly { get; set; }
 
@@ -112,6 +121,7 @@ public sealed class ServerConfig
         public string? FarmName { get; set; } = "Stardew";
         public string? HostName { get; set; } = "ServerHost";
         public int? FarmType { get; set; } = 0;
+        public string? ModFarmId { get; set; }
         public int? StartingCabins { get; set; } = 3;
         public bool? CabinsSeparate { get; set; } = false;
         public string? SaveDir { get; set; } = "./saves";
@@ -121,7 +131,22 @@ public sealed class ServerConfig
         public AdminsSectionDto? Admins { get; set; } = new();
         public WhitelistSectionDto? Whitelist { get; set; } = new();
         public SteamCmdSectionDto? SteamCmd { get; set; } = new();
+        public ModsSectionDto? Mods { get; set; } = new();
         public bool? Verbose { get; set; } = false;
+    }
+
+    private sealed class ModsSectionDto
+    {
+        public bool? Enabled { get; set; } = false;
+        public string? ModsDir { get; set; } = "./mods";
+        public bool? AutoInstallSmapi { get; set; } = true;
+        public string? SmapiVersion { get; set; } = "latest";
+        public string? SmapiZipPath { get; set; } = "";
+        public string? SmapiDownloadUrl { get; set; } = "";
+        public bool? SkipDraw { get; set; } = true;
+        public bool? InstallConsoleCommandsMod { get; set; } = true;
+        public List<string>? AllowMenus { get; set; } = new();
+        public List<string>? ExtraSmapiArgs { get; set; } = new();
     }
 
     private sealed class AdminsSectionDto
@@ -262,6 +287,14 @@ public sealed class ServerConfig
         {
             cfg.SteamCmd.ExecutablePath = Path.GetFullPath(Path.Combine(configDir, cfg.SteamCmd.ExecutablePath));
         }
+        if (!string.IsNullOrWhiteSpace(cfg.Mods.ModsDir) && !Path.IsPathRooted(cfg.Mods.ModsDir))
+        {
+            cfg.Mods.ModsDir = Path.GetFullPath(Path.Combine(configDir, cfg.Mods.ModsDir));
+        }
+        if (!string.IsNullOrWhiteSpace(cfg.Mods.SmapiZipPath) && !Path.IsPathRooted(cfg.Mods.SmapiZipPath))
+        {
+            cfg.Mods.SmapiZipPath = Path.GetFullPath(Path.Combine(configDir, cfg.Mods.SmapiZipPath));
+        }
 
         // gameDir 解析顺序：CLI/JSON 显式配置 > steamCmd.installDir（若已就绪）> STARDEW_GAME_DIR > 自动探测
         if (string.IsNullOrWhiteSpace(cfg.GameDir))
@@ -310,6 +343,7 @@ public sealed class ServerConfig
             FarmName = "Stardew",
             HostName = "ServerHost",
             FarmType = 0,
+            ModFarmId = null,
             StartingCabins = 3,
             CabinsSeparate = false,
             SaveDir = "./saves",
@@ -319,6 +353,7 @@ public sealed class ServerConfig
             Admins = new AdminsSectionDto(),
             Whitelist = new WhitelistSectionDto { Enabled = null },
             SteamCmd = new SteamCmdSectionDto(),
+            Mods = new ModsSectionDto(),
             Verbose = false
         };
 
@@ -427,27 +462,104 @@ public sealed class ServerConfig
         {
             throw new ArgumentException($"配置项 farmType 必须为 0..=6 的整数（当前: {FarmType}）。");
         }
-        if (StartingCabins is < 1 or > 7)
+        int maxCabins = Mods.Enabled ? 64 : 7;
+        if (StartingCabins < 1 || StartingCabins > maxCabins)
         {
-            throw new ArgumentException($"配置项 startingCabins 必须为 1..=7 的整数（当前: {StartingCabins}）。");
+            throw new ArgumentException($"配置项 startingCabins 必须为 1..={maxCabins} 的整数（当前: {StartingCabins}）。");
         }
         if (MaxBackups is < 0 or > 365)
         {
             throw new ArgumentException($"配置项 maxBackups 必须为 0..=365 的整数（当前: {MaxBackups}）。");
         }
-        if (MaxPlayers is < 2 or > 16)
+        int maxAllowedPlayers = Mods.Enabled ? 64 : 16;
+        if (MaxPlayers < 2 || MaxPlayers > maxAllowedPlayers)
         {
-            throw new ArgumentException($"配置项 maxPlayers 必须为 2..=16 的整数（当前: {MaxPlayers}）。");
+            throw new ArgumentException($"配置项 maxPlayers 必须为 2..={maxAllowedPlayers} 的整数（当前: {MaxPlayers}）。");
         }
         if (string.IsNullOrWhiteSpace(SaveDir))
         {
             throw new ArgumentException("配置项 saveDir 不能为空。");
+        }
+        if (Mods.Enabled && string.IsNullOrWhiteSpace(Mods.ModsDir))
+        {
+            throw new ArgumentException("启用 SMAPI 模式时配置项 mods.modsDir 不能为空。");
         }
         if (SteamCmd.AppId <= 0)
         {
             throw new ArgumentException($"配置项 steamCmd.appId 必须为正整数（当前: {SteamCmd.AppId}）。");
         }
         _ = SteamCmdInstaller.ResolvePlatformType(SteamCmd.Platform);
+    }
+
+    /// <summary>
+    /// 将最终合并后的有效运行配置写入快照 JSON（供 SMAPI 桥接 Mod 直接读取，确保 CLI 与环境变量覆盖完全生效）。
+    /// </summary>
+    public void WriteSnapshotToFile(string snapshotPath)
+    {
+        var dir = Path.GetDirectoryName(snapshotPath);
+        if (!string.IsNullOrWhiteSpace(dir))
+        {
+            Directory.CreateDirectory(dir);
+        }
+
+        var dto = new ConfigFileDto
+        {
+            GameDir = GameDir,
+            Port = Port,
+            FarmName = FarmName,
+            HostName = HostName,
+            FarmType = FarmType,
+            ModFarmId = ModFarmId,
+            StartingCabins = StartingCabins,
+            CabinsSeparate = CabinsSeparate,
+            SaveDir = SaveDir,
+            SaveName = SaveName,
+            MaxPlayers = MaxPlayers,
+            MaxBackups = MaxBackups,
+            Admins = new AdminsSectionDto
+            {
+                Ids = new List<long>(AdminIds),
+                Names = new List<string>(AdminNames)
+            },
+            Whitelist = new WhitelistSectionDto
+            {
+                Enabled = WhitelistEnabled,
+                Ids = new List<long>(WhitelistIds),
+                Names = new List<string>(WhitelistNames)
+            },
+            SteamCmd = new SteamCmdSectionDto
+            {
+                Enabled = SteamCmd.Enabled,
+                AutoUpdateOnStart = SteamCmd.AutoUpdateOnStart,
+                AutoBootstrap = SteamCmd.AutoBootstrap,
+                ExecutablePath = SteamCmd.ExecutablePath,
+                ToolDir = SteamCmd.ToolDir,
+                InstallDir = SteamCmd.InstallDir,
+                AppId = SteamCmd.AppId,
+                Username = SteamCmd.Username,
+                Validate = SteamCmd.Validate,
+                Platform = SteamCmd.Platform
+            },
+            Mods = new ModsSectionDto
+            {
+                Enabled = Mods.Enabled,
+                ModsDir = Mods.ModsDir,
+                AutoInstallSmapi = Mods.AutoInstallSmapi,
+                SmapiVersion = Mods.SmapiVersion,
+                SmapiZipPath = Mods.SmapiZipPath,
+                SmapiDownloadUrl = Mods.SmapiDownloadUrl,
+                SkipDraw = Mods.SkipDraw,
+                InstallConsoleCommandsMod = Mods.InstallConsoleCommandsMod,
+                AllowMenus = new List<string>(Mods.AllowMenus),
+                ExtraSmapiArgs = new List<string>(Mods.ExtraSmapiArgs)
+            },
+            Verbose = Verbose
+        };
+
+        var json = JsonSerializer.Serialize(dto, WriteJsonOptions);
+        var tmp = snapshotPath + ".tmp";
+        File.WriteAllText(tmp, json + Environment.NewLine);
+        File.Move(tmp, snapshotPath, overwrite: true);
     }
 
     private static void ApplyEnvironmentOverrides(ServerConfig cfg)
@@ -482,6 +594,43 @@ public sealed class ServerConfig
         {
             cfg.SteamCmd.Username = username.Trim();
         }
+
+        // SMAPI / Mod 环境变量覆盖
+        var modsEnabled = Environment.GetEnvironmentVariable("MODS_ENABLED");
+        if (!string.IsNullOrWhiteSpace(modsEnabled))
+        {
+            cfg.Mods.Enabled = ParseBoolEnv("MODS_ENABLED", modsEnabled);
+        }
+        var modsDir = Environment.GetEnvironmentVariable("MODS_DIR");
+        if (!string.IsNullOrWhiteSpace(modsDir))
+        {
+            cfg.Mods.ModsDir = modsDir.Trim();
+        }
+        var smapiAutoInstall = Environment.GetEnvironmentVariable("SMAPI_AUTO_INSTALL");
+        if (!string.IsNullOrWhiteSpace(smapiAutoInstall))
+        {
+            cfg.Mods.AutoInstallSmapi = ParseBoolEnv("SMAPI_AUTO_INSTALL", smapiAutoInstall);
+        }
+        var smapiVersion = Environment.GetEnvironmentVariable("SMAPI_VERSION");
+        if (!string.IsNullOrWhiteSpace(smapiVersion))
+        {
+            cfg.Mods.SmapiVersion = smapiVersion.Trim();
+        }
+        var smapiZipPath = Environment.GetEnvironmentVariable("SMAPI_ZIP_PATH");
+        if (!string.IsNullOrWhiteSpace(smapiZipPath))
+        {
+            cfg.Mods.SmapiZipPath = smapiZipPath.Trim();
+        }
+        var smapiDownloadUrl = Environment.GetEnvironmentVariable("SMAPI_DOWNLOAD_URL");
+        if (!string.IsNullOrWhiteSpace(smapiDownloadUrl))
+        {
+            cfg.Mods.SmapiDownloadUrl = smapiDownloadUrl.Trim();
+        }
+        var modsSkipDraw = Environment.GetEnvironmentVariable("MODS_SKIP_DRAW");
+        if (!string.IsNullOrWhiteSpace(modsSkipDraw))
+        {
+            cfg.Mods.SkipDraw = ParseBoolEnv("MODS_SKIP_DRAW", modsSkipDraw);
+        }
     }
 
     private static bool ParseBoolEnv(string name, string raw)
@@ -513,6 +662,7 @@ public sealed class ServerConfig
         if (dto.FarmName != null) cfg.FarmName = dto.FarmName.Trim();
         if (dto.HostName != null) cfg.HostName = dto.HostName.Trim();
         if (dto.FarmType.HasValue) cfg.FarmType = dto.FarmType.Value;
+        cfg.ModFarmId = string.IsNullOrWhiteSpace(dto.ModFarmId) ? null : dto.ModFarmId.Trim();
         if (dto.StartingCabins.HasValue) cfg.StartingCabins = dto.StartingCabins.Value;
         if (dto.CabinsSeparate.HasValue) cfg.CabinsSeparate = dto.CabinsSeparate.Value;
         if (dto.SaveDir != null) cfg.SaveDir = dto.SaveDir.Trim();
@@ -579,6 +729,36 @@ public sealed class ServerConfig
             if (dto.SteamCmd.Validate.HasValue) cfg.SteamCmd.Validate = dto.SteamCmd.Validate.Value;
             if (dto.SteamCmd.Platform != null) cfg.SteamCmd.Platform = dto.SteamCmd.Platform.Trim();
         }
+
+        if (dto.Mods != null)
+        {
+            if (dto.Mods.Enabled.HasValue) cfg.Mods.Enabled = dto.Mods.Enabled.Value;
+            if (dto.Mods.ModsDir != null) cfg.Mods.ModsDir = dto.Mods.ModsDir.Trim();
+            if (dto.Mods.AutoInstallSmapi.HasValue) cfg.Mods.AutoInstallSmapi = dto.Mods.AutoInstallSmapi.Value;
+            if (!string.IsNullOrWhiteSpace(dto.Mods.SmapiVersion)) cfg.Mods.SmapiVersion = dto.Mods.SmapiVersion.Trim();
+            if (dto.Mods.SmapiZipPath != null) cfg.Mods.SmapiZipPath = dto.Mods.SmapiZipPath.Trim();
+            if (dto.Mods.SmapiDownloadUrl != null) cfg.Mods.SmapiDownloadUrl = dto.Mods.SmapiDownloadUrl.Trim();
+            if (dto.Mods.SkipDraw.HasValue) cfg.Mods.SkipDraw = dto.Mods.SkipDraw.Value;
+            if (dto.Mods.InstallConsoleCommandsMod.HasValue) cfg.Mods.InstallConsoleCommandsMod = dto.Mods.InstallConsoleCommandsMod.Value;
+            if (dto.Mods.AllowMenus != null)
+            {
+                foreach (var menu in dto.Mods.AllowMenus.Where(m => !string.IsNullOrWhiteSpace(m)))
+                {
+                    var trimmed = menu.Trim();
+                    if (!cfg.Mods.AllowMenus.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+                    {
+                        cfg.Mods.AllowMenus.Add(trimmed);
+                    }
+                }
+            }
+            if (dto.Mods.ExtraSmapiArgs != null)
+            {
+                foreach (var extra in dto.Mods.ExtraSmapiArgs.Where(a => !string.IsNullOrWhiteSpace(a)))
+                {
+                    cfg.Mods.ExtraSmapiArgs.Add(extra);
+                }
+            }
+        }
     }
 
     private static bool OptionTakesValue(string option) => option switch
@@ -598,7 +778,11 @@ public sealed class ServerConfig
             or "--whitelist-name"
             or "--max-backups"
             or "--max-players"
-            or "--steam-user" => true,
+            or "--steam-user"
+            or "--mods-dir"
+            or "--smapi-version"
+            or "--smapi-zip"
+            or "--mod-farm" => true,
         _ => false
     };
 
@@ -650,9 +834,9 @@ public sealed class ServerConfig
                     cfg.FarmType = farmType;
                     break;
                 case "--cabins":
-                    if (!int.TryParse(RequireValue(args, ref i, arg), out var cabins) || cabins is < 1 or > 7)
+                    if (!int.TryParse(RequireValue(args, ref i, arg), out var cabins) || cabins is < 1 or > 64)
                     {
-                        throw new ArgumentException("参数 --cabins 必须为 1..=7 的整数。");
+                        throw new ArgumentException("参数 --cabins 必须为 1..=64 的整数（原版模式上限 7）。");
                     }
                     cfg.StartingCabins = cabins;
                     break;
@@ -723,11 +907,34 @@ public sealed class ServerConfig
                     cfg.MaxBackups = maxBackups;
                     break;
                 case "--max-players":
-                    if (!int.TryParse(RequireValue(args, ref i, arg), out var maxPlayers) || maxPlayers is < 2 or > 16)
+                    if (!int.TryParse(RequireValue(args, ref i, arg), out var maxPlayers) || maxPlayers is < 2 or > 64)
                     {
-                        throw new ArgumentException("参数 --max-players 必须为 2..=16 的整数。");
+                        throw new ArgumentException("参数 --max-players 必须为 2..=64 的整数（原版模式上限 16）。");
                     }
                     cfg.MaxPlayers = maxPlayers;
+                    break;
+                case "--mod-farm":
+                    var modFarm = RequireValue(args, ref i, arg).Trim();
+                    cfg.ModFarmId = string.IsNullOrEmpty(modFarm) ? null : modFarm;
+                    break;
+                case "--mods":
+                    cfg.Mods.Enabled = true;
+                    break;
+                case "--no-mods":
+                    cfg.Mods.Enabled = false;
+                    break;
+                case "--mods-dir":
+                    cfg.Mods.ModsDir = RequireValue(args, ref i, arg).Trim();
+                    break;
+                case "--install-smapi":
+                    cfg.InstallSmapiOnly = true;
+                    cfg.Mods.Enabled = true;
+                    break;
+                case "--smapi-version":
+                    cfg.Mods.SmapiVersion = RequireValue(args, ref i, arg).Trim();
+                    break;
+                case "--smapi-zip":
+                    cfg.Mods.SmapiZipPath = RequireValue(args, ref i, arg).Trim();
                     break;
                 case "--verbose":
                     cfg.Verbose = true;
@@ -862,16 +1069,23 @@ public sealed class ServerConfig
           stardew-headless --init-config           # 仅生成默认配置文件后退出
           stardew-headless --install-game          # 仅通过 SteamCMD 拉取/校验正版游戏文件后退出
           stardew-headless --update-game           # 启动前强制通过 SteamCMD 更新游戏文件
+          stardew-headless --install-smapi         # 仅安装/校验 SMAPI 后退出
           stardew-headless -h, --help              # 显示帮助信息
 
         可选覆盖参数（优先级高于 server.json，适合临时调试）:
           --game-dir <dir>       覆盖游戏程序集目录（也支持环境变量 STARDEW_GAME_DIR）
           --steam-user <name>    指定 SteamCMD 登录用户名（密码/验证码建议用 STEAM_PASSWORD / STEAM_GUARD_CODE 或交互输入）
+          --mods                 启用 SMAPI 托管模式（支持加载第三方 Mod）
+          --no-mods              强制关闭 SMAPI 模式，使用纯原版无头引擎
+          --mods-dir <dir>       覆盖第三方 Mod 目录（默认 ./mods）
+          --smapi-version <ver>  指定 SMAPI 版本（默认 latest）
+          --smapi-zip <path>     指定本地离线 SMAPI installer.zip 安装包路径
+          --mod-farm <id>        指定 1.6 扩展或 Mod 农场 ID（如 MeadowlandsFarm）
           --port <1..65535>      覆盖 UDP 监听端口
           --farm-name <name>     覆盖农场名称
           --host-name <name>     覆盖虚拟主机名
           --farm-type <0..6>     覆盖农场类型（0=标准..6=海滩）
-          --cabins <1..7>        覆盖起始/最少联机小屋数量
+          --cabins <1..7|64>     覆盖起始/最少联机小屋数量（SMAPI 模式可放宽至 64）
           --cabins-separate      将联机小屋分散放置
           --save-dir <dir>       覆盖独立存档与配置目录
           --save-name <folder>   指定要加载的存档目录名
@@ -882,10 +1096,17 @@ public sealed class ServerConfig
           --whitelist-id <id,..> 追加白名单玩家 ID
           --whitelist-name <n..> 追加预设白名单角色名
           --max-backups <0..365> 覆盖每日自动存档备份保留份数（0 关闭）
-          --max-players <2..16>  覆盖最大玩家数
+          --max-players <2..16|64> 覆盖最大玩家数（SMAPI 模式可放宽至 64）
           --verbose              输出详细调试日志
 
-        SteamCMD 常用环境变量（适合 Docker / CI 部署）:
+        常用环境变量（适合 Docker / CI 部署）:
+          MODS_ENABLED=true|false         启用或关闭 SMAPI 托管模式
+          MODS_DIR                        第三方 Mod 目录（默认 ./mods）
+          SMAPI_AUTO_INSTALL=true|false   缺失 SMAPI 时是否自动下载安装
+          SMAPI_VERSION                   SMAPI 版本（latest 或具体版本号）
+          SMAPI_ZIP_PATH                  本地离线 SMAPI 安装包路径
+          SMAPI_DOWNLOAD_URL              自定义 SMAPI 下载镜像/直链
+          MODS_SKIP_DRAW=true|false       SMAPI 模式下是否跳过渲染绘制
           STEAMCMD_ENABLED=true|false     启用或关闭 SteamCMD 自动拉取
           STEAMCMD_AUTO_UPDATE=true|false 每次启动是否检查更新
           STEAMCMD_PATH / STEAMCMD_DIR    自定义 steamcmd 可执行文件路径或安装目录

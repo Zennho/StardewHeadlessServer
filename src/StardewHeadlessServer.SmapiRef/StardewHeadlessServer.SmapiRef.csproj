@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 仅用于编译期引用 StardewModdingAPI 公开 API，严禁打包或分发 -->
+  <PropertyGroup>
+    <AssemblyName>StardewModdingAPI</AssemblyName>
+    <Version>4.0.0.0</Version>
+    <TargetFramework>net6.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\StardewHeadlessServer.SmapiToolkitRef\StardewHeadlessServer.SmapiToolkitRef.csproj" />
+  </ItemGroup>
+</Project>

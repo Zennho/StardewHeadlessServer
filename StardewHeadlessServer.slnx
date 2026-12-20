@@ -1,6 +1,11 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/StardewHeadlessServer.Core/StardewHeadlessServer.Core.csproj" />
+    <Project Path="src/StardewHeadlessServer.Runtime/StardewHeadlessServer.Runtime.csproj" />
+    <Project Path="src/StardewHeadlessServer.SmapiToolkitRef/StardewHeadlessServer.SmapiToolkitRef.csproj" />
+    <Project Path="src/StardewHeadlessServer.SmapiRef/StardewHeadlessServer.SmapiRef.csproj" />
+    <Project Path="src/StardewHeadlessServer.StartupHook/StardewHeadlessServer.StartupHook.csproj" />
+    <Project Path="src/StardewHeadlessServer.Mod/StardewHeadlessServer.Mod.csproj" />
     <Project Path="src/StardewHeadlessServer/StardewHeadlessServer.csproj" />
   </Folder>
   <Folder Name="/tests/">

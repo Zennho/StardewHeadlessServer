@@ -3,7 +3,7 @@ set -euo pipefail
 
 # 将 Steam 登录缓存与配置统一持久化在 /data 下
 export HOME="/data/steam-home"
-mkdir -p /data /data/saves /data/game /data/steamcmd /data/steam-home
+mkdir -p /data /data/saves /data/game /data/mods /data/steamcmd /data/steam-home
 
 # 清理可能残留的 X11 锁并启动虚拟显示 Xvfb（供 MonoGame/SDL 创建隐藏 OpenGL 上下文）
 rm -f /tmp/.X99-lock

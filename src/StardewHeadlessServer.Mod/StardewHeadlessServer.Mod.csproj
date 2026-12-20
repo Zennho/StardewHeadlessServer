@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
+  </PropertyGroup>
+
+  <Import Project="..\StardewGameReferences.props" />
+
+  <ItemGroup>
+    <ProjectReference Include="..\StardewHeadlessServer.Core\StardewHeadlessServer.Core.csproj" />
+    <ProjectReference Include="..\StardewHeadlessServer.Runtime\StardewHeadlessServer.Runtime.csproj" />
+    <!-- 仅编译期引用 SMAPI 存根与 Lib.Harmony 2.2.2（运行期由 SMAPI smapi-internal 提供） -->
+    <ProjectReference Include="..\StardewHeadlessServer.SmapiRef\StardewHeadlessServer.SmapiRef.csproj">
+      <Private>false</Private>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </ProjectReference>
+    <ProjectReference Include="..\StardewHeadlessServer.SmapiToolkitRef\StardewHeadlessServer.SmapiToolkitRef.csproj">
+      <Private>false</Private>
+      <ExcludeAssets>runtime</ExcludeAssets>
+    </ProjectReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Lib.Harmony" Version="2.2.2" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="manifest.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

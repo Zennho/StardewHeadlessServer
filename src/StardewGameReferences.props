@@ -1,0 +1,48 @@
+<Project>
+  <!-- 跨平台编译期探测正版游戏程序集目录（支持 -p:StardewGameDir=... 与 STARDEW_GAME_DIR） -->
+  <PropertyGroup>
+    <StardewGameDir Condition="'$(StardewGameDir)' == '' and '$(STARDEW_GAME_DIR)' != ''">$(STARDEW_GAME_DIR)</StardewGameDir>
+    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('$(HOME)/Library/Application Support/Steam/steamapps/common/Stardew Valley/Contents/MacOS/Stardew Valley.dll')">$(HOME)/Library/Application Support/Steam/steamapps/common/Stardew Valley/Contents/MacOS</StardewGameDir>
+    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('/Applications/Stardew Valley.app/Contents/MacOS/Stardew Valley.dll')">/Applications/Stardew Valley.app/Contents/MacOS</StardewGameDir>
+    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('$(HOME)/.local/share/Steam/steamapps/common/Stardew Valley/Stardew Valley.dll')">$(HOME)/.local/share/Steam/steamapps/common/Stardew Valley</StardewGameDir>
+    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('$(HOME)/.steam/steam/steamapps/common/Stardew Valley/Stardew Valley.dll')">$(HOME)/.steam/steam/steamapps/common/Stardew Valley</StardewGameDir>
+    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('$(HOME)/.steam/root/steamapps/common/Stardew Valley/Stardew Valley.dll')">$(HOME)/.steam/root/steamapps/common/Stardew Valley</StardewGameDir>
+    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('C:\Program Files (x86)\Steam\steamapps\common\Stardew Valley\Stardew Valley.dll')">C:\Program Files (x86)\Steam\steamapps\common\Stardew Valley</StardewGameDir>
+    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('C:\Program Files\Steam\steamapps\common\Stardew Valley\Stardew Valley.dll')">C:\Program Files\Steam\steamapps\common\Stardew Valley</StardewGameDir>
+    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('C:\GOG Games\Stardew Valley\Stardew Valley.dll')">C:\GOG Games\Stardew Valley</StardewGameDir>
+  </PropertyGroup>
+
+  <!-- 仅编译期引用正版游戏程序集，严禁复制到输出目录或打入单文件 -->
+  <ItemGroup>
+    <Reference Include="Stardew Valley">
+      <HintPath>$(StardewGameDir)/Stardew Valley.dll</HintPath>
+      <Private>false</Private>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Reference>
+    <Reference Include="StardewValley.GameData">
+      <HintPath>$(StardewGameDir)/StardewValley.GameData.dll</HintPath>
+      <Private>false</Private>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Reference>
+    <Reference Include="MonoGame.Framework">
+      <HintPath>$(StardewGameDir)/MonoGame.Framework.dll</HintPath>
+      <Private>false</Private>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Reference>
+    <Reference Include="Lidgren.Network">
+      <HintPath>$(StardewGameDir)/Lidgren.Network.dll</HintPath>
+      <Private>false</Private>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Reference>
+    <Reference Include="xTile">
+      <HintPath>$(StardewGameDir)/xTile.dll</HintPath>
+      <Private>false</Private>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="VerifyStardewGameDir" BeforeTargets="ResolveReferences">
+    <Error Condition="'$(StardewGameDir)' == '' or !Exists('$(StardewGameDir)/Stardew Valley.dll')"
+           Text="未在编译期找到正版《星露谷物语》托管程序集。请设置 STARDEW_GAME_DIR 环境变量或传入 -p:StardewGameDir=&lt;游戏目录&gt;。" />
+  </Target>
+</Project>

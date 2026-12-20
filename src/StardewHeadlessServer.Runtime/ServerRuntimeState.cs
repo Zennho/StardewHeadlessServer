@@ -13,7 +13,7 @@ using StardewValley.Buildings;
 namespace StardewHeadlessServer;
 
 /// <summary>
-/// 服务器全局运行态与日志辅助（供 Harmony 补丁、主循环与控制台线程共享）。
+/// 服务器全局运行态与日志辅助（供原版内存织入、SMAPI 桥接 Mod、主循环与控制台线程共享）。
 /// </summary>
 public static class ServerRuntimeState
 {
@@ -22,10 +22,22 @@ public static class ServerRuntimeState
     public static WhitelistStore Whitelist { get; set; } = new();
     public static DateTime StartedAtUtc { get; } = DateTime.UtcNow;
 
+    /// <summary>是否处于 SMAPI 托管模式。</summary>
+    public static bool IsSmapiMode { get; set; }
+
+    /// <summary>外部日志输出转发回调（SMAPI 模式下转发至 IMonitor.Log）。</summary>
+    public static Action<string, string>? ExternalLogger { get; set; }
+
+    /// <summary>提供当前已加载 Mod 列表摘要的回调（SMAPI 模式下读取 ModRegistry）。</summary>
+    public static Func<IReadOnlyList<string>>? LoadedModsProvider { get; set; }
+
+    /// <summary>父进程写入的优雅停服信号文件路径（SMAPI 模式下使用）。</summary>
+    public static string? ShutdownSignalPath { get; set; }
+
     /// <summary>管理员手动暂停标记（启用时阻止 DedicatedServer.Tick 自动取消暂停）。</summary>
     public static volatile bool ManualPaused;
 
-    /// <summary>停服请求标记（由 Ctrl+C、stop 命令触发，在主线程优雅存盘并退出）。</summary>
+    /// <summary>停服请求标记（由 Ctrl+C、stop 命令或外部停服信号触发，在主线程优雅存盘并退出）。</summary>
     public static volatile bool ShutdownRequested;
 
     /// <summary>标记是否在当前帧主动发起过一次过夜睡眠（避免重复触发）。</summary>
@@ -101,9 +113,18 @@ public static class ServerRuntimeState
     public static string GetBackupsDirectory() =>
         Path.Combine(Path.GetFullPath(Config.SaveDir), "backups");
 
-    /// <summary>打印带 UTC 时间戳的日志行。</summary>
+    /// <summary>返回当前模式下允许的最大联机小屋数量。</summary>
+    public static int GetMaxCabinsLimit() => IsSmapiMode ? 64 : 7;
+
+    /// <summary>打印带时间戳的日志行（或转发至外部日志回调）。</summary>
     public static void Log(string level, string message)
     {
+        var external = ExternalLogger;
+        if (external != null)
+        {
+            external(level, message);
+            return;
+        }
         Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [{level}] {message}");
     }
 

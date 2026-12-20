@@ -22,8 +22,14 @@ docker-compose.yml                      # Docker Compose 一键部署编排
 docker/
 └── entrypoint.sh                       # 容器入口（启动 Xvfb、持久化 Steam 会话并 exec 托管 PID 1）
 src/
-├── StardewHeadlessServer.Core/         # 纯逻辑核心（server.json 配置加载、SteamCMD 安装器、管理员/白名单、备份、指令解析）
-└── StardewHeadlessServer/              # 纯 C# 单文件入口、动态程序集/原生库解析、内存 IL 织入与 DedicatedServer 托管
+├── StardewGameReferences.props         # 公共正版游戏程序集编译期引用配置
+├── StardewHeadlessServer.Core/         # 纯逻辑核心（配置、SteamCMD/SMAPI 安装器、管理员/白名单、备份、指令解析）
+├── StardewHeadlessServer.Runtime/      # 共享无头运行时（补丁回调、状态机控制器、存档与指令执行）
+├── StardewHeadlessServer.SmapiToolkitRef/ # SMAPI Toolkit 接口编译期存根（不分发）
+├── StardewHeadlessServer.SmapiRef/     # SMAPI 公开 API 编译期存根（不分发）
+├── StardewHeadlessServer.StartupHook/  # DOTNET_STARTUP_HOOKS 早期无头钩子（零弹窗 + NullSDKHelper）
+├── StardewHeadlessServer.Mod/          # 内置 SMAPI 桥接 Mod（Harmony 补丁、事件与控制台融合）
+└── StardewHeadlessServer/              # 纯 C# 单文件入口、原版内存 IL 织入与 SMAPI 子进程编排器
 tests/
 └── StardewHeadlessServer.Tests/        # xUnit 单元测试
 docs/                                   # 1.6.15 协议与架构逆向文档
@@ -101,6 +107,28 @@ Windows 下直接双击 `stardew-headless.exe` 或在终端执行 `.\stardew-hea
 - `steamCmd.installDir`：游戏拉取目录（默认 `./game`）；
 - `steamCmd.username`：正版 Steam 用户名（也可通过 `STEAM_USERNAME` 传入；**密码与一次性验证码仅可通过环境变量 `STEAM_PASSWORD` / `STEAM_GUARD_CODE` 或终端交互传入，绝不写入配置文件或日志**）。
 
+## SMAPI 与 Mod 支持（可选双模式）
+
+默认情况下 `mods.enabled: false`，保持纯原版内存织入无头模式（零回归、最低内存占用）。开启 `mods.enabled: true`（或传入 `--mods`）后，程序自动切换为 **SMAPI 编排模式**：通过 `.NET 6` 原生 `DOTNET_STARTUP_HOOKS` 保留早期零弹窗与 `NullSDKHelper` 同机双开隔离，并自动释放内置桥接 Mod，将全部服主指令无缝注册到 SMAPI 控制台。
+
+### 快速启用步骤
+
+```bash
+# 1. 自动下载并静默安装 SMAPI（也可通过 --smapi-zip 指定本地离线安装包）
+./stardew-headless --install-smapi
+
+# 2. 将服务端兼容 Mod 解压到 ./mods（纯 UI/视觉客户端 Mod 勿放入服务端）
+
+# 3. 启用 SMAPI 模式启动（或将 server.json 的 mods.enabled 设为 true）
+./stardew-headless --mods
+```
+
+- **离线/镜像支持**：支持 `mods.smapiZipPath`（本地 ZIP 或 `install.dat`）和 `mods.smapiDownloadUrl`（自定义镜像 URL）。
+- **SteamCMD 联动**：使用 `--update-game` 更新正版游戏后，会自动同步修复 `StardewModdingAPI.deps.json`。
+- **1.6 扩展与 Mod 农场**：通过 `modFarmId`（如 `"MeadowlandsFarm"` 或 SVE 自定义农场 ID）创建对应农场。
+- **扩容 Mod 兼容**：SMAPI 模式下 `maxPlayers` 与 `startingCabins` 校验自动放宽至 `64`。
+- **运维提示**：内容类 Mod（Content Patcher、SpaceCore、SVE 等）需双端版本一致；纯客户端 UI Mod（UI Info Suite 2、Lookup Anything 等）请勿放入服务端 `mods/`。大型整合包建议预留 2~4 GB 内存。
+
 ## Docker 一键部署（Linux VPS 推荐）
 
 仓库提供开箱即用的 [`Dockerfile`](Dockerfile)（`linux/amd64`，内置 `Xvfb` + Mesa 软件渲染 + 32 位 `SteamCMD`）与 [`docker-compose.yml`](docker-compose.yml)，所有配置、存档、备份、游戏文件与 Steam 会话均持久化在 `./data` 卷中：
@@ -109,13 +137,16 @@ Windows 下直接双击 `stardew-headless.exe` 或在终端执行 `.\stardew-hea
 # 1. 首次交互登录并拉取正版游戏到 ./data/game（凭证缓存于 ./data/steam-home）
 docker compose run --rm stardew-server --install-game
 
-# 2. 后台启动服务器（UDP 24642）
+# 2. （可选）安装 SMAPI 并将服务端 Mod 放入 ./data/mods，同时在 docker-compose.yml 设 MODS_ENABLED: "true"
+docker compose run --rm stardew-server --install-smapi
+
+# 3. 后台启动服务器（UDP 24642）
 docker compose up -d
 
-# 3. 接入控制台输入命令（Ctrl+P 再 Ctrl+Q 脱离，不停止容器）
+# 4. 接入控制台输入命令（Ctrl+P 再 Ctrl+Q 脱离，不停止容器）
 docker attach stardew-headless
 
-# 4. 优雅存盘停服（SIGTERM 直达 PID 1，标准退出码 0）
+# 5. 优雅存盘停服（SIGTERM 直达 PID 1，标准退出码 0）
 docker compose stop
 ```
 
@@ -132,6 +163,7 @@ docker compose stop
   "farmName": "Stardew",
   "hostName": "ServerHost",
   "farmType": 0,
+  "modFarmId": null,
   "startingCabins": 3,
   "cabinsSeparate": false,
   "saveDir": "./saves",
@@ -159,6 +191,18 @@ docker compose stop
     "validate": true,
     "platform": "auto"
   },
+  "mods": {
+    "enabled": false,
+    "modsDir": "./mods",
+    "autoInstallSmapi": true,
+    "smapiVersion": "latest",
+    "smapiZipPath": "",
+    "smapiDownloadUrl": "",
+    "skipDraw": true,
+    "installConsoleCommandsMod": true,
+    "allowMenus": [],
+    "extraSmapiArgs": []
+  },
   "verbose": false
 }
 ```
@@ -170,11 +214,12 @@ docker compose stop
 | `farmName` | `"Stardew"` | 农场名称（自动匹配该农场最新存档，否则创世） |
 | `hostName` | `"ServerHost"` | 隐藏虚拟主机名称 |
 | `farmType` | `0` | 农场类型（`0`=标准, `1`=河边, `2`=森林, `3`=山顶, `4`=荒野, `5`=四角, `6`=海滩） |
-| `startingCabins` | `3` | 起始/最少联机小屋数量（`1..7`，读旧档不足时自动补建） |
+| `modFarmId` | `null` | 可选：1.6 扩展或 Mod 自定义农场 ID（如 `"MeadowlandsFarm"`），优先级高于 `farmType` |
+| `startingCabins` | `3` | 起始/最少联机小屋数量（原版 `1..7`，SMAPI 模式 `1..64`） |
 | `cabinsSeparate` | `false` | 是否将联机小屋分散放置 |
 | `saveDir` | `"./saves"` | 独立存档与配置根目录（相对路径基于配置文件所在目录解析） |
 | `saveName` | `null` | 可选：指定要加载的存档目录名（精确或前缀匹配） |
-| `maxPlayers` | `8` | 最大在线玩家数（`2..16`） |
+| `maxPlayers` | `8` | 最大在线玩家数（原版 `2..16`，SMAPI 模式 `2..64`） |
 | `maxBackups` | `28` | 每日自动存档 ZIP 备份保留份数（`0..365`，`0` 关闭自动备份） |
 | `admins.ids` / `admins.names` | `[]` | 预设管理员 64 位 ID / 角色名（角色名首次进服自动绑定 ID 到 `admins.json`） |
 | `whitelist.enabled` | `null` | `true`/`false` 强制开关白名单，`null` 沿用 `whitelist.json`（默认关闭） |
@@ -188,6 +233,16 @@ docker compose stop
 | `steamCmd.username` | `""` | Steam 用户名（也可使用 `STEAM_USERNAME`） |
 | `steamCmd.validate` | `true` | 拉取/更新时是否执行完整性校验 |
 | `steamCmd.platform` | `"auto"` | 目标平台（`auto` / `linux` / `windows` / `macos` / `native`） |
+| `mods.enabled` | `false` | 是否启用 SMAPI 托管模式（默认关闭，纯原版无头直启） |
+| `mods.modsDir` | `"./mods"` | 第三方 Mod 存放目录（相对配置文件解析） |
+| `mods.autoInstallSmapi` | `true` | 缺失 SMAPI 时是否自动下载并静默安装 |
+| `mods.smapiVersion` | `"latest"` | SMAPI 版本（`"latest"` 或指定版本号如 `"4.5.2"`） |
+| `mods.smapiZipPath` | `""` | 可选：本地离线 SMAPI installer ZIP（或 `install.dat`）路径 |
+| `mods.smapiDownloadUrl` | `""` | 可选：自定义 SMAPI 安装包下载镜像或直链 |
+| `mods.skipDraw` | `true` | 是否跳过绘制（`BeginDraw() => false`），遇依赖 `Rendered` 事件的 Mod 可设为 `false` |
+| `mods.installConsoleCommandsMod` | `true` | 安装 SMAPI 时是否自动补充 `ConsoleCommands` Mod 至 `modsDir` |
+| `mods.allowMenus` | `[]` | 允许在虚拟主机上保留、不被自动关闭的 Mod 菜单类型名 |
+| `mods.extraSmapiArgs` | `[]` | 透传给 `StardewModdingAPI` 的额外命令行参数 |
 | `verbose` | `false` | 是否输出详细调试日志 |
 
 > 仍保留可选 CLI 覆盖参数（如 `--port`、`--game-dir`、`--save-dir`、`--admin`、`--admin-name`、`--whitelist`、`--verbose` 等），优先级高于 `server.json`，便于临时调试；运行 `./stardew-headless --help` 查看完整清单。
@@ -200,7 +255,8 @@ docker compose stop
 - `!whoami` — 查看角色名、真实 64 位 `UniqueMultiplayerID`、管理员状态、位置与金币
 - `!who` — 查看在线真人玩家、`ID`、`[ADMIN]` 标记与所在地图
 - `!time` — 查看当前日期、时间、在线人数与暂停状态
-- `!status` — 查看服务器运行时间、日期/天气、在线人数、小屋数、主农舍等级、备份数、白名单与封禁数
+- `!status` — 查看服务器运行时间、模式（Vanilla/SMAPI）、日期/天气、在线人数、小屋数、主农舍等级、备份数、白名单与封禁数
+- `!mods` — 查看服务端已加载的 SMAPI Mod 清单（原版模式下提示未启用）
 - `!help` — 查看指令清单
 
 ### 管理员指令（仅 `admins.json` 中玩家及终端控制台可用）

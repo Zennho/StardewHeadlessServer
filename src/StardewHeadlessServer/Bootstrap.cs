@@ -66,6 +66,7 @@ public static class Bootstrap
             && Directory.Exists(cfg.GameDir)
             && File.Exists(Path.Combine(cfg.GameDir, "Stardew Valley.dll"));
 
+        bool gameUpdatedBySteamCmd = false;
         if (cfg.InstallGameOnly
             || cfg.ForceUpdateGame
             || (cfg.SteamCmd.Enabled && (!gameReady || cfg.SteamCmd.AutoUpdateOnStart)))
@@ -77,6 +78,7 @@ public static class Bootstrap
                     msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"),
                     msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}"));
                 gameReady = true;
+                gameUpdatedBySteamCmd = true;
             }
             catch (Exception ex)
             {
@@ -84,7 +86,7 @@ public static class Bootstrap
                 return 4;
             }
 
-            if (cfg.InstallGameOnly)
+            if (cfg.InstallGameOnly && !cfg.InstallSmapiOnly)
             {
                 Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 游戏文件已安装就绪，后续可直接运行本程序启动服务器。");
                 return 0;
@@ -104,12 +106,61 @@ public static class Bootstrap
             return 3;
         }
 
+        _gameDir = Path.GetFullPath(cfg.GameDir);
+
+        // SMAPI 自动安装/校验（含 SteamCMD 更新后自动同步 StardewModdingAPI.deps.json）
+        if (cfg.InstallSmapiOnly || cfg.Mods.Enabled)
+        {
+            try
+            {
+                SmapiInstaller.InstallOrVerifySmapi(
+                    cfg.Mods,
+                    _gameDir,
+                    msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"),
+                    msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}"),
+                    forceReinstall: false);
+                if (gameUpdatedBySteamCmd)
+                {
+                    SmapiInstaller.EnsureDepsJsonSynced(
+                        _gameDir,
+                        msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"));
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] SMAPI 安装/校验失败: {ex.Message}");
+                return 6;
+            }
+
+            if (cfg.InstallSmapiOnly)
+            {
+                Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] SMAPI 已就绪，将 Mod 放入 {Path.GetFullPath(cfg.Mods.ModsDir)} 后启用 mods.enabled=true 即可启动。");
+                return 0;
+            }
+        }
+
         var displaySession = LinuxDisplayHelper.EnsureLinuxDisplay(
             msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"),
             msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}"));
         AppDomain.CurrentDomain.ProcessExit += (_, _) => displaySession.Dispose();
 
-        _gameDir = Path.GetFullPath(cfg.GameDir);
+        if (cfg.Mods.Enabled)
+        {
+            try
+            {
+                return SmapiProcessSupervisor.Run(cfg, _gameDir, displaySession.Dispose);
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] SMAPI 模式启动/运行失败: {ex}");
+                return 1;
+            }
+            finally
+            {
+                displaySession.Dispose();
+            }
+        }
+
         if (OperatingSystem.IsWindows())
         {
             TrySetWindowsDllDirectory(_gameDir);

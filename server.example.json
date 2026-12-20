@@ -4,6 +4,7 @@
   "farmName": "Stardew",
   "hostName": "ServerHost",
   "farmType": 0,
+  "modFarmId": null,
   "startingCabins": 3,
   "cabinsSeparate": false,
   "saveDir": "./saves",
@@ -30,6 +31,18 @@
     "username": "",
     "validate": true,
     "platform": "auto"
+  },
+  "mods": {
+    "enabled": false,
+    "modsDir": "./mods",
+    "autoInstallSmapi": true,
+    "smapiVersion": "latest",
+    "smapiZipPath": "",
+    "smapiDownloadUrl": "",
+    "skipDraw": true,
+    "installConsoleCommandsMod": true,
+    "allowMenus": [],
+    "extraSmapiArgs": []
   },
   "verbose": false
 }

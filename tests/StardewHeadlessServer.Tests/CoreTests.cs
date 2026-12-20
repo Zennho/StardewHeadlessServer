@@ -542,4 +542,180 @@ public class CoreTests
         Assert.Contains("dnf", help);
         Assert.Contains("pacman", help);
     }
+
+    [Fact]
+    public void CommandParser_ModsVerb_IsPublic()
+    {
+        Assert.True(CommandParser.IsPublicVerb("mods"));
+        Assert.False(CommandParser.IsAdminVerb("mods"));
+        Assert.True(CommandParser.TryExtractChatCommand("!mods", out var cmd));
+        Assert.Equal("mods", cmd.Verb);
+    }
+
+    [Fact]
+    public void ServerConfig_Mods_AutoCreatesLoadsEnvAndCliOverrides()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"sd_mods_cfg_{Guid.NewGuid():N}");
+        var prevEnabled = Environment.GetEnvironmentVariable("MODS_ENABLED");
+        var prevDir = Environment.GetEnvironmentVariable("MODS_DIR");
+        var prevVer = Environment.GetEnvironmentVariable("SMAPI_VERSION");
+        var prevSkipDraw = Environment.GetEnvironmentVariable("MODS_SKIP_DRAW");
+        try
+        {
+            var initCfg = ServerConfig.LoadFromConfigAndArgs(new[] { "--init-config" }, tmp);
+            var json = File.ReadAllText(initCfg.ConfigPath);
+            Assert.Contains("\"mods\"", json);
+            Assert.Contains("\"modFarmId\"", json);
+
+            Environment.SetEnvironmentVariable("MODS_ENABLED", "true");
+            Environment.SetEnvironmentVariable("MODS_DIR", "./custom-mods");
+            Environment.SetEnvironmentVariable("SMAPI_VERSION", "4.5.2");
+            Environment.SetEnvironmentVariable("MODS_SKIP_DRAW", "false");
+
+            var envCfg = ServerConfig.LoadFromConfigAndArgs(Array.Empty<string>(), tmp);
+            Assert.True(envCfg.Mods.Enabled);
+            Assert.Equal(Path.GetFullPath(Path.Combine(tmp, "custom-mods")), envCfg.Mods.ModsDir);
+            Assert.Equal("4.5.2", envCfg.Mods.SmapiVersion);
+            Assert.False(envCfg.Mods.SkipDraw);
+
+            // CLI 覆盖与 SMAPI 模式容量放宽（maxPlayers=32, startingCabins=12）
+            var cliCfg = ServerConfig.LoadFromConfigAndArgs(
+                new[]
+                {
+                    "--mods",
+                    "--mods-dir", Path.Combine(tmp, "cli-mods"),
+                    "--mod-farm", "MeadowlandsFarm",
+                    "--max-players", "32",
+                    "--cabins", "12",
+                    "--install-smapi"
+                },
+                tmp);
+            Assert.True(cliCfg.Mods.Enabled);
+            Assert.True(cliCfg.InstallSmapiOnly);
+            Assert.Equal("MeadowlandsFarm", cliCfg.ModFarmId);
+            Assert.Equal(32, cliCfg.MaxPlayers);
+            Assert.Equal(12, cliCfg.StartingCabins);
+            Assert.Equal(Path.GetFullPath(Path.Combine(tmp, "cli-mods")), cliCfg.Mods.ModsDir);
+
+            // 原版模式下 --no-mods 恢复上限校验
+            Environment.SetEnvironmentVariable("MODS_ENABLED", null);
+            Assert.Throws<ArgumentException>(() =>
+                ServerConfig.LoadFromConfigAndArgs(new[] { "--no-mods", "--max-players", "32" }, tmp));
+            Assert.Throws<ArgumentException>(() =>
+                ServerConfig.LoadFromConfigAndArgs(new[] { "--no-mods", "--cabins", "12" }, tmp));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("MODS_ENABLED", prevEnabled);
+            Environment.SetEnvironmentVariable("MODS_DIR", prevDir);
+            Environment.SetEnvironmentVariable("SMAPI_VERSION", prevVer);
+            Environment.SetEnvironmentVariable("MODS_SKIP_DRAW", prevSkipDraw);
+            if (Directory.Exists(tmp))
+            {
+                Directory.Delete(tmp, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void SmapiInstaller_InstallFromZip_SupportsAllPlatformsAndProtectsExistingFiles()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"sd_smapi_inst_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmp);
+        try
+        {
+            var zipPath = Path.Combine(tmp, "SMAPI-4.5.2-installer.zip");
+            CreateSyntheticSmapiInstallerZip(zipPath);
+
+            foreach (var platform in new[] { "linux", "macos", "windows" })
+            {
+                var gameDir = Path.Combine(tmp, $"game-{platform}");
+                var modsDir = Path.Combine(tmp, $"mods-{platform}");
+                Directory.CreateDirectory(gameDir);
+
+                File.WriteAllText(Path.Combine(gameDir, "Stardew Valley.dll"), "game-stub");
+                File.WriteAllText(Path.Combine(gameDir, "Stardew Valley.deps.json"), "{\"targets\":{\"net6.0\":{}}}");
+                File.WriteAllText(Path.Combine(gameDir, "steam_appid.txt"), "EXISTING_413150");
+                File.WriteAllText(Path.Combine(gameDir, "unix-launcher.sh"), "ORIGINAL_LAUNCHER");
+
+                Assert.False(SmapiInstaller.IsSmapiInstalled(gameDir, platform));
+
+                SmapiInstaller.InstallFromZip(
+                    zipPath,
+                    gameDir,
+                    modsDir,
+                    installConsoleCommandsMod: true,
+                    _ => { },
+                    _ => { },
+                    platformOverride: platform);
+
+                Assert.True(SmapiInstaller.IsSmapiInstalled(gameDir, platform));
+                Assert.True(File.Exists(Path.Combine(gameDir, "StardewModdingAPI.deps.json")));
+                Assert.Equal(
+                    File.ReadAllText(Path.Combine(gameDir, "Stardew Valley.deps.json")),
+                    File.ReadAllText(Path.Combine(gameDir, "StardewModdingAPI.deps.json")));
+
+                // 不得覆盖已有 steam_appid.txt 与 unix-launcher.sh
+                Assert.Equal("EXISTING_413150", File.ReadAllText(Path.Combine(gameDir, "steam_appid.txt")));
+                Assert.Equal("ORIGINAL_LAUNCHER", File.ReadAllText(Path.Combine(gameDir, "unix-launcher.sh")));
+
+                // ConsoleCommands 已补充，SaveBackup 已跳过
+                Assert.True(File.Exists(Path.Combine(modsDir, "ConsoleCommands", "ConsoleCommands.dll")));
+                Assert.False(Directory.Exists(Path.Combine(modsDir, "SaveBackup")));
+
+                // 模拟 SteamCMD 更新原版 deps.json 后，自动同步修复
+                File.WriteAllText(Path.Combine(gameDir, "Stardew Valley.deps.json"), "{\"updated\":true}");
+                Assert.True(SmapiInstaller.EnsureDepsJsonSynced(gameDir, _ => { }));
+                Assert.Equal("{\"updated\":true}", File.ReadAllText(Path.Combine(gameDir, "StardewModdingAPI.deps.json")));
+                Assert.False(SmapiInstaller.EnsureDepsJsonSynced(gameDir, _ => { }));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tmp))
+            {
+                Directory.Delete(tmp, recursive: true);
+            }
+        }
+    }
+
+    private static void CreateSyntheticSmapiInstallerZip(string zipPath)
+    {
+        using var outerFs = File.Create(zipPath);
+        using var outerZip = new ZipArchive(outerFs, ZipArchiveMode.Create);
+
+        foreach (var (folder, exeName) in new[]
+        {
+            ("linux", "StardewModdingAPI"),
+            ("macOS", "StardewModdingAPI"),
+            ("windows", "StardewModdingAPI.exe")
+        })
+        {
+            using var datMs = new MemoryStream();
+            using (var payloadZip = new ZipArchive(datMs, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                AddTextEntry(payloadZip, exeName, "exe-stub");
+                AddTextEntry(payloadZip, "StardewModdingAPI.dll", "smapi-dll");
+                AddTextEntry(payloadZip, "StardewModdingAPI.runtimeconfig.json", "{}");
+                AddTextEntry(payloadZip, "smapi-internal/0Harmony.dll", "harmony-dll");
+                AddTextEntry(payloadZip, "steam_appid.txt", "413150");
+                AddTextEntry(payloadZip, "unix-launcher.sh", "SMAPI_LAUNCHER");
+                AddTextEntry(payloadZip, "Mods/ConsoleCommands/ConsoleCommands.dll", "cc-dll");
+                AddTextEntry(payloadZip, "Mods/ConsoleCommands/manifest.json", "{}");
+                AddTextEntry(payloadZip, "Mods/SaveBackup/SaveBackup.dll", "sb-dll");
+            }
+
+            var datEntry = outerZip.CreateEntry($"SMAPI 4.5.2 installer/internal/{folder}/install.dat");
+            using var datOut = datEntry.Open();
+            datMs.Position = 0;
+            datMs.CopyTo(datOut);
+        }
+    }
+
+    private static void AddTextEntry(ZipArchive zip, string entryName, string content)
+    {
+        var entry = zip.CreateEntry(entryName);
+        using var writer = new StreamWriter(entry.Open());
+        writer.Write(content);
+    }
 }

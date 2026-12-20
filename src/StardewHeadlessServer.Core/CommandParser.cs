@@ -20,7 +20,8 @@ public static class CommandParser
         "whoami",
         "who",
         "time",
-        "status"
+        "status",
+        "mods"
     };
 
     private static readonly HashSet<string> AdminVerbs = new(StringComparer.OrdinalIgnoreCase)

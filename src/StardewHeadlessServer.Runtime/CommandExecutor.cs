@@ -26,6 +26,35 @@ public static class CommandExecutor
         "Beach Cabin"
     };
 
+    private static readonly string[] ConsoleVerbs =
+    {
+        "status",
+        "who",
+        "whoami",
+        "time",
+        "mods",
+        "pause",
+        "resume",
+        "settime",
+        "sleep",
+        "save",
+        "backup",
+        "backups",
+        "buildcabin",
+        "upgradehouse",
+        "money",
+        "kick",
+        "ban",
+        "bans",
+        "unban",
+        "whitelist",
+        "admin",
+        "stop"
+    };
+
+    /// <summary>返回供 SMAPI 控制台注册的全部指令名清单。</summary>
+    public static IReadOnlyList<string> GetSupportedConsoleVerbs() => ConsoleVerbs;
+
     /// <summary>执行来自在线玩家的聊天指令（执行严格管理员鉴权）。</summary>
     public static void ExecuteFromPlayer(Farmer? sender, ParsedCommand cmd)
     {
@@ -66,18 +95,38 @@ public static class CommandExecutor
             Reply($"Permission denied: ID {uid} is not an admin. Add {uid} to server.json (admins.ids) or run 'admin add {uid}' in server console.");
         }
 
+        int maxCabins = ServerRuntimeState.GetMaxCabinsLimit();
+
         switch (cmd.Verb)
         {
             case "help":
                 if (isAdmin)
                 {
-                    Reply("Public: !whoami, !who, !time, !status, !help | Admin: !pause, !resume, !settime <600..2600>, !sleep, !save, !backup, !backups, !buildcabin [n], !upgradehouse [1..3], !money <val>, !kick, !ban, !unban, !bans, !whitelist, !admin, !stop");
+                    Reply("Public: !whoami, !who, !time, !status, !mods, !help | Admin: !pause, !resume, !settime <600..2600>, !sleep, !save, !backup, !backups, !buildcabin [n], !upgradehouse [1..3], !money <val>, !kick, !ban, !unban, !bans, !whitelist, !admin, !stop");
                 }
                 else
                 {
-                    Reply("Commands: !whoami, !who, !time, !status, !help (Admin only: !pause, !resume, !settime, !sleep, !save, !backup, !buildcabin, !upgradehouse, !kick, !ban, !unban, !whitelist, !money, !admin)");
+                    Reply("Commands: !whoami, !who, !time, !status, !mods, !help (Admin only: !pause, !resume, !settime, !sleep, !save, !backup, !buildcabin, !upgradehouse, !kick, !ban, !unban, !whitelist, !money, !admin)");
                 }
                 return;
+
+            case "mods":
+            {
+                var provider = ServerRuntimeState.LoadedModsProvider;
+                if (provider == null)
+                {
+                    Reply("Running in vanilla headless mode (SMAPI disabled; set mods.enabled=true to load mods).");
+                    return;
+                }
+                var mods = provider();
+                if (mods.Count == 0)
+                {
+                    Reply("SMAPI active — Loaded mods (0): none");
+                    return;
+                }
+                Reply($"Loaded mods ({mods.Count}): {string.Join(", ", mods)}");
+                return;
+            }
 
             case "whoami":
                 if (sender == null)
@@ -129,8 +178,11 @@ public static class CommandExecutor
                 var bans = Game1.bannedUsers?.Count ?? 0;
                 var weather = Game1.netWorldState?.Value?.GetWeatherForLocation("Default")?.Weather ?? "Sun";
                 var wl = ServerRuntimeState.Whitelist.Enabled ? "ON" : "OFF";
+                var mode = ServerRuntimeState.IsSmapiMode
+                    ? $"SMAPI(mods={ServerRuntimeState.LoadedModsProvider?.Invoke().Count ?? 0})"
+                    : "Vanilla";
                 Reply(
-                    $"Up={(int)uptime.TotalHours}h{uptime.Minutes:00}m | Y{Game1.year} {Game1.currentSeason} {Game1.dayOfMonth} {Game1.timeOfDay / 100:00}:{Game1.timeOfDay % 100:00} ({weather}) | Online={online}/{ServerRuntimeState.Config.MaxPlayers} | Cabins={cabins}/7 | HouseLv={houseLv} | Backups={backups} | Whitelist={wl} | Bans={bans}");
+                    $"Mode={mode} | Up={(int)uptime.TotalHours}h{uptime.Minutes:00}m | Y{Game1.year} {Game1.currentSeason} {Game1.dayOfMonth} {Game1.timeOfDay / 100:00}:{Game1.timeOfDay % 100:00} ({weather}) | Online={online}/{ServerRuntimeState.Config.MaxPlayers} | Cabins={cabins}/{maxCabins} | HouseLv={houseLv} | Backups={backups} | Whitelist={wl} | Bans={bans}");
                 return;
             }
 
@@ -223,16 +275,16 @@ public static class CommandExecutor
             {
                 if (!isAdmin) { Deny(); return; }
                 int count = 1;
-                if (cmd.Args.Length > 0 && (!int.TryParse(cmd.Args[0], out count) || count is < 1 or > 4))
+                if (cmd.Args.Length > 0 && (!int.TryParse(cmd.Args[0], out count) || count is < 1 or > 16))
                 {
-                    Reply("Usage: !buildcabin [1..4]");
+                    Reply("Usage: !buildcabin [1..16]");
                     return;
                 }
                 int built = BuildAdditionalCabins(count);
                 int total = SaveHelper.CountCabins();
                 Reply(built > 0
-                    ? $"Built {built} cabin(s). Total cabins: {total}/7."
-                    : $"No new cabins built (total: {total}/7, no free slot or max reached).");
+                    ? $"Built {built} cabin(s). Total cabins: {total}/{maxCabins}."
+                    : $"No new cabins built (total: {total}/{maxCabins}, no free slot or max reached).");
                 return;
             }
 
@@ -558,6 +610,7 @@ public static class CommandExecutor
             reply($"Failed to upgrade FarmHouse: {ex.Message}");
         }
     }
+
     private static void TriggerSleep(Action<string> reply)
     {
         if (Game1.newDay)
@@ -566,11 +619,9 @@ public static class CommandExecutor
             return;
         }
 
-        // 解除暂停以免过夜流程停摆
         ServerRuntimeState.ManualPaused = false;
         Game1.netWorldState.Value.IsPaused = false;
 
-        // 情况 1：所有在线真人玩家都已躺在床上等待（原版 readyCheck("sleep")）
         int sleepReady = Game1.netReady.GetNumberReady("sleep");
         int sleepRequired = Game1.netReady.GetNumberRequired("sleep");
         if (sleepReady > 0 && sleepReady >= Math.Max(1, sleepRequired - 1))
@@ -582,8 +633,6 @@ public static class CommandExecutor
             }
         }
 
-        // 情况 2：单人管理员在室外直接输入 !sleep -> 触发原版 2:00 AM 自动过夜与存盘
-        // 情况 2：还有玩家不在床上 -> 先将室外玩家切入安全室内（避免晕倒诊费与账单信），再同步 2600 并通过 msg 29 直接传送回各自小屋床位过夜
         var awakeFarmers = GetRealOnlineFarmers().Where(f => !f.isInBed.Value).ToList();
         var hostSource = Game1.serverHost?.Value ?? Game1.player;
         var safeFarmHouse = Game1.getLocationFromName("FarmHouse");
@@ -610,7 +659,6 @@ public static class CommandExecutor
         ServerRuntimeState.ForcedSleepPending = true;
         Game1.performTenMinuteClockUpdate();
 
-        // 立即冲刷 worldDelta (timeOfDay=2600)，保证在 msg 29 之前按 ReliableOrdered 到达客户端
         ServerRuntimeState.MultiplayerInstance.broadcastWorldStateDeltas();
         Game1.server?.sendMessages();
 
@@ -699,8 +747,9 @@ public static class CommandExecutor
     /// <summary>确保农场至少拥有指定数量的小屋。</summary>
     public static void EnsureCabins(int desiredCount)
     {
+        int maxCabins = ServerRuntimeState.GetMaxCabinsLimit();
         int current = SaveHelper.CountCabins();
-        int missing = Math.Min(7, desiredCount) - current;
+        int missing = Math.Min(maxCabins, desiredCount) - current;
         if (missing > 0)
         {
             int built = BuildAdditionalCabins(missing);
@@ -717,8 +766,9 @@ public static class CommandExecutor
             return 0;
         }
 
+        int maxCabins = ServerRuntimeState.GetMaxCabinsLimit();
         int existing = SaveHelper.CountCabins();
-        int canBuild = Math.Min(count, Math.Max(0, 7 - existing));
+        int canBuild = Math.Min(count, Math.Max(0, maxCabins - existing));
         if (canBuild <= 0)
         {
             return 0;
@@ -730,11 +780,10 @@ public static class CommandExecutor
             var spot = FindFreeCabinTile(farm);
             if (!spot.HasValue)
             {
-                ServerRuntimeState.LogWarn($"未找到可用于建造联机小屋的空闲地块（当前小屋数={existing + built}/7）。");
+                ServerRuntimeState.LogWarn($"未找到可用于建造联机小屋的空闲地块（当前小屋数={existing + built}/{maxCabins}）。");
                 break;
             }
             var tile = spot.Value;
-            // 清理 5x3 占地及门口 1 格杂物和野树/草丛
             farm.removeObjectsAndSpawned((int)tile.X, (int)tile.Y, 5, 3);
             farm.removeObjectsAndSpawned((int)tile.X + 2, (int)tile.Y + 3, 1, 1);
             farm.terrainFeatures.Remove(new Vector2(tile.X + 2, tile.Y + 3));
@@ -747,7 +796,6 @@ public static class CommandExecutor
             if (farm.buildStructure(cabin, tile, Game1.player, skipSafetyChecks: true))
             {
                 cabin.removeOverlappingBushes(farm);
-                // skipSafetyChecks 不会触发 Building.FinishConstruction，需主动注册 farmhandData 槽位
                 if (cabin.GetIndoors() is Cabin cabinIndoors && !cabinIndoors.HasOwner)
                 {
                     cabinIndoors.CreateFarmhand();
@@ -766,7 +814,6 @@ public static class CommandExecutor
 
     private static Vector2? FindFreeCabinTile(Farm farm)
     {
-        // 优先使用标准农场原版预设小屋位点，避免占用主通道
         var preferred = new Vector2[]
         {
             new(50, 14),
@@ -788,7 +835,6 @@ public static class CommandExecutor
             }
         }
 
-        // 兜底：扫描农场中部安全网格
         for (int y = 14; y <= 52; y += 5)
         {
             for (int x = 12; x <= 64; x += 6)
@@ -830,7 +876,6 @@ public static class CommandExecutor
                 {
                     return false;
                 }
-                // 直接读取 farm 自身地图属性，避免原版 GameLocation.isBuildable 误读 Game1.currentLocation
                 string buildableProp = farm.doesTileHavePropertyNoNull(tx, ty, "Buildable", "Back");
                 bool isExplicitlyBuildable = buildableProp.Equals("t", StringComparison.OrdinalIgnoreCase)
                     || buildableProp.Equals("true", StringComparison.OrdinalIgnoreCase);
@@ -858,7 +903,6 @@ public static class CommandExecutor
                 {
                     return false;
                 }
-                // 仅允许自动清理自然杂物，避免误删玩家箱子或机器
                 if (farm.objects.TryGetValue(pos, out var obj)
                     && !(obj.IsWeeds() || obj.IsTwig() || obj.IsBreakableStone()))
                 {
@@ -866,7 +910,6 @@ public static class CommandExecutor
                 }
             }
         }
-        // 确保门口前方一格可通行且无建筑或水面阻挡
         var doorFront = new Vector2(tile.X + 2, tile.Y + 3);
         int dfx = (int)doorFront.X;
         int dfy = (int)doorFront.Y;

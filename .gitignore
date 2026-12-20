@@ -25,6 +25,7 @@ admins.json
 whitelist.json
 game/
 steamcmd/
+mods/
 data/
 *.log
 

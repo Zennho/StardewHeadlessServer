@@ -21,66 +21,55 @@
     <DebugSymbols Condition="'$(Configuration)' == 'Release'">false</DebugSymbols>
   </PropertyGroup>
 
-  <!-- 跨平台编译期探测正版游戏程序集目录（支持 -p:StardewGameDir=... 与 STARDEW_GAME_DIR） -->
-  <PropertyGroup>
-    <StardewGameDir Condition="'$(StardewGameDir)' == '' and '$(STARDEW_GAME_DIR)' != ''">$(STARDEW_GAME_DIR)</StardewGameDir>
-    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('$(HOME)/Library/Application Support/Steam/steamapps/common/Stardew Valley/Contents/MacOS/Stardew Valley.dll')">$(HOME)/Library/Application Support/Steam/steamapps/common/Stardew Valley/Contents/MacOS</StardewGameDir>
-    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('/Applications/Stardew Valley.app/Contents/MacOS/Stardew Valley.dll')">/Applications/Stardew Valley.app/Contents/MacOS</StardewGameDir>
-    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('$(HOME)/.local/share/Steam/steamapps/common/Stardew Valley/Stardew Valley.dll')">$(HOME)/.local/share/Steam/steamapps/common/Stardew Valley</StardewGameDir>
-    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('$(HOME)/.steam/steam/steamapps/common/Stardew Valley/Stardew Valley.dll')">$(HOME)/.steam/steam/steamapps/common/Stardew Valley</StardewGameDir>
-    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('$(HOME)/.steam/root/steamapps/common/Stardew Valley/Stardew Valley.dll')">$(HOME)/.steam/root/steamapps/common/Stardew Valley</StardewGameDir>
-    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('C:\Program Files (x86)\Steam\steamapps\common\Stardew Valley\Stardew Valley.dll')">C:\Program Files (x86)\Steam\steamapps\common\Stardew Valley</StardewGameDir>
-    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('C:\Program Files\Steam\steamapps\common\Stardew Valley\Stardew Valley.dll')">C:\Program Files\Steam\steamapps\common\Stardew Valley</StardewGameDir>
-    <StardewGameDir Condition="'$(StardewGameDir)' == '' and Exists('C:\GOG Games\Stardew Valley\Stardew Valley.dll')">C:\GOG Games\Stardew Valley</StardewGameDir>
-  </PropertyGroup>
+  <Import Project="..\StardewGameReferences.props" />
 
   <ItemGroup>
     <ProjectReference Include="..\StardewHeadlessServer.Core\StardewHeadlessServer.Core.csproj" />
+    <ProjectReference Include="..\StardewHeadlessServer.Runtime\StardewHeadlessServer.Runtime.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <PackageReference Include="Mono.Cecil" Version="0.11.6" />
   </ItemGroup>
 
-  <!-- 仅编译期引用正版游戏程序集，严禁复制到输出目录或打入单文件 -->
-  <ItemGroup>
-    <Reference Include="Stardew Valley">
-      <HintPath>$(StardewGameDir)/Stardew Valley.dll</HintPath>
-      <Private>false</Private>
-      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
-    </Reference>
-    <Reference Include="StardewValley.GameData">
-      <HintPath>$(StardewGameDir)/StardewValley.GameData.dll</HintPath>
-      <Private>false</Private>
-      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
-    </Reference>
-    <Reference Include="MonoGame.Framework">
-      <HintPath>$(StardewGameDir)/MonoGame.Framework.dll</HintPath>
-      <Private>false</Private>
-      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
-    </Reference>
-    <Reference Include="Lidgren.Network">
-      <HintPath>$(StardewGameDir)/Lidgren.Network.dll</HintPath>
-      <Private>false</Private>
-      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
-    </Reference>
-    <Reference Include="xTile">
-      <HintPath>$(StardewGameDir)/xTile.dll</HintPath>
-      <Private>false</Private>
-      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
-    </Reference>
-  </ItemGroup>
+  <!-- 构建并内嵌 SMAPI 启动钩子与桥接 Mod（清空 RID 以免影响跨平台单文件发布） -->
+  <Target Name="BuildAndEmbedSmapiBridge" BeforeTargets="AssignTargetPaths;BeforeCompile">
+    <PropertyGroup>
+      <_SmapiBridgeConfig>$(Configuration)</_SmapiBridgeConfig>
+      <_SmapiBridgeConfig Condition="'$(_SmapiBridgeConfig)' == ''">Debug</_SmapiBridgeConfig>
+      <_StartupHookOutDir>$(MSBuildProjectDirectory)\..\StardewHeadlessServer.StartupHook\bin\$(_SmapiBridgeConfig)\net6.0\</_StartupHookOutDir>
+      <_ModOutDir>$(MSBuildProjectDirectory)\..\StardewHeadlessServer.Mod\bin\$(_SmapiBridgeConfig)\net6.0\</_ModOutDir>
+    </PropertyGroup>
 
-  <Target Name="VerifyStardewGameDir" BeforeTargets="ResolveReferences">
-    <Error Condition="'$(StardewGameDir)' == '' or !Exists('$(StardewGameDir)/Stardew Valley.dll')"
-           Text="未在编译期找到正版《星露谷物语》托管程序集。请设置 STARDEW_GAME_DIR 环境变量或传入 -p:StardewGameDir=&lt;游戏目录&gt;。" />
+    <MSBuild Projects="..\StardewHeadlessServer.StartupHook\StardewHeadlessServer.StartupHook.csproj"
+             Targets="Restore;Build"
+             Properties="Configuration=$(_SmapiBridgeConfig);SelfContained=false;PublishSingleFile=false;IncludeNativeLibrariesForSelfExtract=false;EnableCompressionInSingleFile=false;TargetFramework=net6.0"
+             RemoveProperties="RuntimeIdentifier" />
+
+    <MSBuild Projects="..\StardewHeadlessServer.Mod\StardewHeadlessServer.Mod.csproj"
+             Targets="Restore;Build"
+             Properties="Configuration=$(_SmapiBridgeConfig);SelfContained=false;PublishSingleFile=false;IncludeNativeLibrariesForSelfExtract=false;EnableCompressionInSingleFile=false;TargetFramework=net6.0;StardewGameDir=$(StardewGameDir)"
+             RemoveProperties="RuntimeIdentifier" />
+
+    <ItemGroup>
+      <EmbeddedResource Include="$(_StartupHookOutDir)StardewHeadlessServer.StartupHook.dll"
+                        LogicalName="SmapiBridge.StardewHeadlessServer.StartupHook.dll" />
+      <EmbeddedResource Include="$(_ModOutDir)StardewHeadlessServer.Mod.dll"
+                        LogicalName="SmapiBridge.StardewHeadlessServer.Mod.dll" />
+      <EmbeddedResource Include="$(_ModOutDir)StardewHeadlessServer.Core.dll"
+                        LogicalName="SmapiBridge.StardewHeadlessServer.Core.dll" />
+      <EmbeddedResource Include="$(_ModOutDir)StardewHeadlessServer.Runtime.dll"
+                        LogicalName="SmapiBridge.StardewHeadlessServer.Runtime.dll" />
+      <EmbeddedResource Include="$(_ModOutDir)manifest.json"
+                        LogicalName="SmapiBridge.manifest.json" />
+    </ItemGroup>
   </Target>
 
-  <!-- 发布后强校验：确保输出目录零正版游戏 DLL 泄漏 -->
+  <!-- 发布后强校验：确保输出目录零正版游戏与 SMAPI/Harmony 程序集泄漏 -->
   <Target Name="VerifyNoGameAssetsPublished" AfterTargets="Publish">
     <ItemGroup>
-      <_ForbiddenGameDlls Include="$(PublishDir)Stardew Valley.dll;$(PublishDir)MonoGame.Framework.dll;$(PublishDir)Lidgren.Network.dll;$(PublishDir)xTile.dll;$(PublishDir)StardewValley.GameData.dll" />
+      <_ForbiddenGameDlls Include="$(PublishDir)Stardew Valley.dll;$(PublishDir)MonoGame.Framework.dll;$(PublishDir)Lidgren.Network.dll;$(PublishDir)xTile.dll;$(PublishDir)StardewValley.GameData.dll;$(PublishDir)StardewModdingAPI.dll;$(PublishDir)SMAPI.Toolkit.CoreInterfaces.dll;$(PublishDir)0Harmony.dll" />
     </ItemGroup>
-    <Error Condition="Exists('%(_ForbiddenGameDlls.FullPath)')" Text="禁止将正版游戏程序集发布到输出目录: %(_ForbiddenGameDlls.FullPath)" />
+    <Error Condition="Exists('%(_ForbiddenGameDlls.FullPath)')" Text="禁止将正版游戏或 SMAPI 程序集发布到输出目录: %(_ForbiddenGameDlls.FullPath)" />
   </Target>
 </Project>
