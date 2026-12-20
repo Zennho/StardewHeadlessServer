@@ -1,5 +1,7 @@
 <div align="center">
 
+<p><img src="docs/assets/social-preview.png" alt="StardewHeadlessServer Banner" width="100%" /></p>
+
 # 🌾 StardewHeadlessServer
 
 **《星露谷物语》1.6.15 纯 C# 跨平台独立无头专用服务器**

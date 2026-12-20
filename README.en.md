@@ -1,5 +1,7 @@
 <div align="center">
 
+<p><img src="docs/assets/social-preview.png" alt="StardewHeadlessServer Banner" width="100%" /></p>
+
 # 🌾 StardewHeadlessServer
 
 **Pure C# Cross-Platform Headless Dedicated Server for Stardew Valley 1.6.15**
