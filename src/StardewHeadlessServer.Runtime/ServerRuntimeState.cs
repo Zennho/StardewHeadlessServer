@@ -31,6 +31,9 @@ public static class ServerRuntimeState
     /// <summary>滚动文件日志写入器（原版模式写入 server-*.log，SMAPI 子进程写入 smapi-*.log）。</summary>
     public static FileLogWriter? FileLogger { get; set; }
 
+    /// <summary>最近一次后台更新检查的结果（供管理员 !status 查看）。</summary>
+    public static volatile UpdateCheckResult? LatestUpdateResult;
+
     /// <summary>提供当前已加载 Mod 列表摘要的回调（SMAPI 模式下读取 ModRegistry）。</summary>
     public static Func<IReadOnlyList<string>>? LoadedModsProvider { get; set; }
 

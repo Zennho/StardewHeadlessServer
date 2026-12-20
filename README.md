@@ -209,6 +209,12 @@ docker compose stop
     "maxFileSizeMb": 20,
     "maxFiles": 30
   },
+  "updateCheck": {
+    "enabled": true,
+    "repository": "Zennho/StardewHeadlessServer",
+    "timeoutSeconds": 5,
+    "includePrerelease": false
+  },
   "graphicsBackend": "auto",
   "verbose": false
 }
@@ -254,10 +260,16 @@ docker compose stop
 | `logging.dir` | `""`（默认 `<saveDir>/logs`） | 日志文件目录（相对路径基于配置文件所在目录解析）；支持 `LOG_DIR` 与 `--log-dir` |
 | `logging.maxFileSizeMb` | `20` | 单个日志文件最大体积（MB，`0..1024`，`0` 表示仅按天滚动）；支持 `LOG_MAX_SIZE_MB` |
 | `logging.maxFiles` | `30` | 保留的历史日志文件上限（`0..365`，`0` 表示不自动清理）；支持 `LOG_MAX_FILES` |
+| `updateCheck.enabled` | `true` | 启动时是否在后台非阻塞检查 GitHub Releases 新版本（可用 `--no-update-check` 或 `UPDATE_CHECK_ENABLED=false` 关闭） |
+| `updateCheck.repository` | `"Zennho/StardewHeadlessServer"` | 检查更新的 GitHub 仓库（`owner/repo`）；支持 `UPDATE_CHECK_REPO` |
+| `updateCheck.timeoutSeconds` | `5` | 更新检查 HTTP 超时秒数（`1..60`）；支持 `UPDATE_CHECK_TIMEOUT_SECONDS` |
+| `updateCheck.includePrerelease` | `false` | 是否将预发布版本纳入检查；支持 `UPDATE_CHECK_PRERELEASE` |
 | `graphicsBackend` | `"auto"` | 图形后端：`auto`（Linux 默认 `nullgl`，macOS/Windows 默认 `native`）、`nullgl`（纯 C# 内存 OpenGL，零图形库依赖）、`offscreen`、`xvfb`、`native`；支持 `GRAPHICS_BACKEND` 与 `--graphics-backend` |
 | `verbose` | `false` | 是否输出详细调试日志 |
 
 > **日志持久化说明**：默认将日志写入 `<saveDir>/logs/`。原版模式及 SMAPI 父进程编排器写入 `server-yyyyMMdd.log`，SMAPI 子进程桥接 Mod 写入 `smapi-yyyyMMdd.log`（前缀隔离，避免跨进程写入冲突）。支持按天滚动、超体积自动分卷（`.1.log`、`.2.log`...）、同日重启续写与按份数自动清理旧日志；也可通过 `LOG_TO_FILE=false` 或 `--no-log-file` 关闭。
+
+> **自动检查更新说明**：正常启动时默认在后台非阻塞请求 GitHub Releases API（匿名限流或失败时自动回退 `/releases/latest` 302 重定向检测），发现新版本时会在终端、日志文件及管理员 `!status` 中提示；也可执行 `./stardew-headless --check-update` 立即检查更新，或执行 `./stardew-headless --version` 查看当前版本号。网络失败不会阻塞或中断开服。
 
 > 仍保留可选 CLI 覆盖参数（如 `--port`、`--game-dir`、`--save-dir`、`--admin`、`--admin-name`、`--whitelist`、`--verbose` 等），优先级高于 `server.json`，便于临时调试；运行 `./stardew-headless --help` 查看完整清单。
 

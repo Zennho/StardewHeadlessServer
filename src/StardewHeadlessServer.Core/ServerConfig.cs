@@ -99,6 +99,12 @@ public sealed class ServerConfig
     /// <summary>是否仅显示帮助信息。</summary>
     public bool ShowHelp { get; set; }
 
+    /// <summary>是否仅显示当前版本信息（-v / --version）。</summary>
+    public bool ShowVersion { get; set; }
+
+    /// <summary>是否仅执行一次更新检查后退出（--check-update）。</summary>
+    public bool CheckUpdateOnly { get; set; }
+
     /// <summary>SteamCMD 自动拉取与更新配置。</summary>
     public SteamCmdConfig SteamCmd { get; } = new();
 
@@ -107,6 +113,9 @@ public sealed class ServerConfig
 
     /// <summary>文件日志持久化配置。</summary>
     public LoggingConfig Logging { get; } = new();
+
+    /// <summary>启动自动检查更新配置。</summary>
+    public UpdateCheckConfig UpdateCheck { get; } = new();
 
     /// <summary>解析最终生效的日志文件目录绝对路径（留空时默认为 &lt;saveDir&gt;/logs）。</summary>
     public string ResolveLogDirectory()
@@ -149,8 +158,17 @@ public sealed class ServerConfig
         public SteamCmdSectionDto? SteamCmd { get; set; } = new();
         public ModsSectionDto? Mods { get; set; } = new();
         public LoggingSectionDto? Logging { get; set; } = new();
+        public UpdateCheckSectionDto? UpdateCheck { get; set; } = new();
         public string? GraphicsBackend { get; set; } = "auto";
         public bool? Verbose { get; set; } = false;
+    }
+
+    private sealed class UpdateCheckSectionDto
+    {
+        public bool? Enabled { get; set; } = true;
+        public string? Repository { get; set; } = UpdateCheckConfig.DefaultRepository;
+        public int? TimeoutSeconds { get; set; } = 5;
+        public bool? IncludePrerelease { get; set; } = false;
     }
 
     private sealed class LoggingSectionDto
@@ -221,6 +239,10 @@ public sealed class ServerConfig
                 case "-h":
                 case "--help":
                     cfg.ShowHelp = true;
+                    return cfg;
+                case "-v":
+                case "--version":
+                    cfg.ShowVersion = true;
                     return cfg;
                 case "--init-config":
                     cfg.InitConfigOnly = true;
@@ -385,6 +407,7 @@ public sealed class ServerConfig
             SteamCmd = new SteamCmdSectionDto(),
             Mods = new ModsSectionDto(),
             Logging = new LoggingSectionDto(),
+            UpdateCheck = new UpdateCheckSectionDto(),
             GraphicsBackend = "auto",
             Verbose = false
         };
@@ -400,7 +423,7 @@ public sealed class ServerConfig
     {
         var cfg = new ServerConfig();
         ApplyCliArgs(cfg, args, out _);
-        if (!cfg.ShowHelp)
+        if (!cfg.ShowHelp && !cfg.ShowVersion)
         {
             cfg.Validate();
         }
@@ -529,6 +552,14 @@ public sealed class ServerConfig
         {
             throw new ArgumentException($"配置项 logging.maxFiles 必须为 0..=365 的整数（当前: {Logging.MaxFiles}）。");
         }
+        if (UpdateCheck.TimeoutSeconds is < 1 or > 60)
+        {
+            throw new ArgumentException($"配置项 updateCheck.timeoutSeconds 必须为 1..=60 的整数（当前: {UpdateCheck.TimeoutSeconds}）。");
+        }
+        if ((UpdateCheck.Enabled || CheckUpdateOnly) && !UpdateCheckConfig.IsValidRepository(UpdateCheck.Repository))
+        {
+            throw new ArgumentException($"配置项 updateCheck.repository 无效: '{UpdateCheck.Repository}'（须为 owner/repo 格式）。");
+        }
         GraphicsBackend = LinuxDisplayHelper.NormalizeGraphicsBackend(GraphicsBackend);
     }
 
@@ -600,6 +631,13 @@ public sealed class ServerConfig
                 Dir = Logging.Dir,
                 MaxFileSizeMb = Logging.MaxFileSizeMb,
                 MaxFiles = Logging.MaxFiles
+            },
+            UpdateCheck = new UpdateCheckSectionDto
+            {
+                Enabled = UpdateCheck.Enabled,
+                Repository = UpdateCheck.Repository,
+                TimeoutSeconds = UpdateCheck.TimeoutSeconds,
+                IncludePrerelease = UpdateCheck.IncludePrerelease
             },
             GraphicsBackend = GraphicsBackend,
             Verbose = Verbose
@@ -706,6 +744,28 @@ public sealed class ServerConfig
         if (!string.IsNullOrWhiteSpace(logMaxFiles))
         {
             cfg.Logging.MaxFiles = ParseNonNegativeIntEnv("LOG_MAX_FILES", logMaxFiles);
+        }
+
+        // 启动自动检查更新环境变量覆盖
+        var updateCheckEnabled = Environment.GetEnvironmentVariable("UPDATE_CHECK_ENABLED");
+        if (!string.IsNullOrWhiteSpace(updateCheckEnabled))
+        {
+            cfg.UpdateCheck.Enabled = ParseBoolEnv("UPDATE_CHECK_ENABLED", updateCheckEnabled);
+        }
+        var updateCheckRepo = Environment.GetEnvironmentVariable("UPDATE_CHECK_REPO");
+        if (!string.IsNullOrWhiteSpace(updateCheckRepo))
+        {
+            cfg.UpdateCheck.Repository = updateCheckRepo.Trim();
+        }
+        var updateCheckTimeout = Environment.GetEnvironmentVariable("UPDATE_CHECK_TIMEOUT_SECONDS");
+        if (!string.IsNullOrWhiteSpace(updateCheckTimeout))
+        {
+            cfg.UpdateCheck.TimeoutSeconds = ParseNonNegativeIntEnv("UPDATE_CHECK_TIMEOUT_SECONDS", updateCheckTimeout);
+        }
+        var updateCheckPrerelease = Environment.GetEnvironmentVariable("UPDATE_CHECK_PRERELEASE");
+        if (!string.IsNullOrWhiteSpace(updateCheckPrerelease))
+        {
+            cfg.UpdateCheck.IncludePrerelease = ParseBoolEnv("UPDATE_CHECK_PRERELEASE", updateCheckPrerelease);
         }
     }
 
@@ -853,6 +913,14 @@ public sealed class ServerConfig
             if (dto.Logging.MaxFileSizeMb.HasValue) cfg.Logging.MaxFileSizeMb = dto.Logging.MaxFileSizeMb.Value;
             if (dto.Logging.MaxFiles.HasValue) cfg.Logging.MaxFiles = dto.Logging.MaxFiles.Value;
         }
+
+        if (dto.UpdateCheck != null)
+        {
+            if (dto.UpdateCheck.Enabled.HasValue) cfg.UpdateCheck.Enabled = dto.UpdateCheck.Enabled.Value;
+            if (!string.IsNullOrWhiteSpace(dto.UpdateCheck.Repository)) cfg.UpdateCheck.Repository = dto.UpdateCheck.Repository.Trim();
+            if (dto.UpdateCheck.TimeoutSeconds.HasValue) cfg.UpdateCheck.TimeoutSeconds = dto.UpdateCheck.TimeoutSeconds.Value;
+            if (dto.UpdateCheck.IncludePrerelease.HasValue) cfg.UpdateCheck.IncludePrerelease = dto.UpdateCheck.IncludePrerelease.Value;
+        }
     }
 
     private static bool OptionTakesValue(string option) => option switch
@@ -893,6 +961,10 @@ public sealed class ServerConfig
                 case "-h":
                 case "--help":
                     cfg.ShowHelp = true;
+                    break;
+                case "-v":
+                case "--version":
+                    cfg.ShowVersion = true;
                     break;
                 case "--init-config":
                     cfg.InitConfigOnly = true;
@@ -1041,6 +1113,13 @@ public sealed class ServerConfig
                 case "--no-log-file":
                     cfg.Logging.Enabled = false;
                     break;
+                case "--check-update":
+                    cfg.CheckUpdateOnly = true;
+                    cfg.UpdateCheck.Enabled = true;
+                    break;
+                case "--no-update-check":
+                    cfg.UpdateCheck.Enabled = false;
+                    break;
                 case "--verbose":
                     cfg.Verbose = true;
                     break;
@@ -1175,6 +1254,8 @@ public sealed class ServerConfig
           stardew-headless --install-game          # 仅通过 SteamCMD 拉取/校验正版游戏文件后退出
           stardew-headless --update-game           # 启动前强制通过 SteamCMD 更新游戏文件
           stardew-headless --install-smapi         # 仅安装/校验 SMAPI 后退出
+          stardew-headless --check-update          # 仅检查服务端是否有新版本后退出
+          stardew-headless -v, --version           # 显示当前服务端版本号
           stardew-headless -h, --help              # 显示帮助信息
 
         可选覆盖参数（优先级高于 server.json，适合临时调试）:
@@ -1205,10 +1286,15 @@ public sealed class ServerConfig
           --graphics-backend <m> 覆盖图形后端（auto/nullgl/offscreen/xvfb/native；Linux 下 auto=nullgl）
           --log-dir <dir>        覆盖日志文件目录（默认 <saveDir>/logs）
           --no-log-file          禁用日志文件持久化，仅输出到终端
+          --no-update-check      启动时不检查服务端更新
           --verbose              输出详细调试日志
 
         常用环境变量（适合 Docker / CI 部署）:
           GRAPHICS_BACKEND                图形后端（auto/nullgl/offscreen/xvfb/native）
+          UPDATE_CHECK_ENABLED=true|false 启动时是否后台检查更新（默认 true）
+          UPDATE_CHECK_REPO               检查更新的 GitHub 仓库（owner/repo）
+          UPDATE_CHECK_TIMEOUT_SECONDS    检查更新超时秒数（1..60，默认 5）
+          UPDATE_CHECK_PRERELEASE         是否包含预发布版本（默认 false）
           LOG_TO_FILE=true|false          启用或关闭日志文件持久化（默认 true）
           LOG_DIR                         日志文件目录（默认 <saveDir>/logs）
           LOG_MAX_SIZE_MB                 单个日志文件最大 MB（默认 20，0 仅按天滚动）

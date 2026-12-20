@@ -195,7 +195,7 @@ public static class CommandExecutor
                     ? (mods.HasValue ? $"SMAPI / {mods.Value} Mod" : "SMAPI")
                     : chat.T("原版", "vanilla");
 
-                chat.Send(new ChatBlock()
+                var statusBlock = new ChatBlock()
                     .Line(chat.T("服务器状态", "Server status"))
                     .Item(chat.T("模式", "mode"), mode)
                     .Item(chat.T("在线", "online") + $" {online}/{ServerRuntimeState.Config.MaxPlayers}",
@@ -205,7 +205,13 @@ public static class CommandExecutor
                     .Item(chat.T("运行", "up") + " " + ChatText.Uptime(uptime, chat.IsChinese),
                           chat.T("备份", "backups") + $" {backups}")
                     .Item(chat.T("白名单", "whitelist") + " " + whitelist,
-                          chat.T("封禁", "banned") + $" {bans}"));
+                          chat.T("封禁", "banned") + $" {bans}");
+                if (isAdmin
+                    && ServerRuntimeState.LatestUpdateResult is { Status: UpdateCheckStatus.UpdateAvailable, LatestVersion: { } latestVer })
+                {
+                    statusBlock.Item(chat.T("更新", "update"), chat.T($"有新版本 v{latestVer}", $"v{latestVer} available"));
+                }
+                chat.Send(statusBlock);
                 return;
             }
 

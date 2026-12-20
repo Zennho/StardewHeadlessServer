@@ -10,6 +10,7 @@ namespace StardewHeadlessServer.Tests;
 /// <summary>
 /// FileLogWriter 滚动文件日志与 ServerConfig.Logging 配置单元测试。
 /// </summary>
+[Collection("EnvVars")]
 public class FileLogWriterTests
 {
     [Fact]

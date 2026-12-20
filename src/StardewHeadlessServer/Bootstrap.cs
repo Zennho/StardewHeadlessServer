@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Threading;
+using System.Threading.Tasks;
 using StardewHeadlessServer.Core;
 
 namespace StardewHeadlessServer;
@@ -49,6 +50,12 @@ public static class Bootstrap
         if (cfg.ShowHelp)
         {
             Console.WriteLine(ServerConfig.FormatUsage());
+            return 0;
+        }
+
+        if (cfg.ShowVersion)
+        {
+            Console.WriteLine($"StardewHeadlessServer v{UpdateChecker.GetCurrentVersion()}");
             return 0;
         }
 
@@ -99,8 +106,10 @@ public static class Bootstrap
             Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] {msg}");
         }
 
+        CancellationTokenSource? updateCts = null;
         try
         {
+            var currentVersion = UpdateChecker.GetCurrentVersion();
             if (cfg.ConfigAutoCreated)
             {
                 LogInfo($"已自动生成默认配置文件: {cfg.ConfigPath}");
@@ -108,6 +117,25 @@ public static class Bootstrap
             if (fileLogger != null)
             {
                 LogInfo($"文件日志已启用: dir={fileLogger.LogDirectory}, prefix={fileLogger.FilePrefix}, maxFileSizeMb={cfg.Logging.MaxFileSizeMb}, maxFiles={cfg.Logging.MaxFiles}");
+            }
+            LogInfo($"StardewHeadlessServer v{currentVersion} 启动中...");
+
+            if (cfg.CheckUpdateOnly)
+            {
+                var checkResult = UpdateChecker.CheckForUpdatesAsync(cfg.UpdateCheck).GetAwaiter().GetResult();
+                var lines = UpdateChecker.FormatLogLines(checkResult, verboseOrExplicit: true);
+                foreach (var line in lines)
+                {
+                    if (checkResult.Status == UpdateCheckStatus.Failed)
+                    {
+                        LogWarn(line);
+                    }
+                    else
+                    {
+                        LogInfo(line);
+                    }
+                }
+                return checkResult.Status == UpdateCheckStatus.Failed ? 7 : 0;
             }
 
             bool gameReady = !string.IsNullOrWhiteSpace(cfg.GameDir)
@@ -187,6 +215,40 @@ public static class Bootstrap
                 }
             }
 
+            // 后台非阻塞检查新版本（原版与 SMAPI 模式均由父进程统一发起一次，避免双重请求）
+            Task<UpdateCheckResult?>? updateCheckTask = null;
+            if (cfg.UpdateCheck.Enabled)
+            {
+                updateCts = new CancellationTokenSource();
+                var token = updateCts.Token;
+                updateCheckTask = Task.Run(async () =>
+                {
+                    var result = await UpdateChecker.CheckForUpdatesAsync(cfg.UpdateCheck, token).ConfigureAwait(false);
+                    if (result.Status == UpdateCheckStatus.UpdateAvailable)
+                    {
+                        foreach (var line in UpdateChecker.FormatLogLines(result, verboseOrExplicit: true))
+                        {
+                            LogInfo(line);
+                        }
+                    }
+                    else if (result.Status == UpdateCheckStatus.Failed)
+                    {
+                        foreach (var line in UpdateChecker.FormatLogLines(result, verboseOrExplicit: true))
+                        {
+                            LogWarn(line);
+                        }
+                    }
+                    else if (cfg.Verbose)
+                    {
+                        foreach (var line in UpdateChecker.FormatLogLines(result, verboseOrExplicit: true))
+                        {
+                            LogInfo(line);
+                        }
+                    }
+                    return (UpdateCheckResult?)result;
+                });
+            }
+
             var displaySession = LinuxDisplayHelper.PrepareGraphicsEnvironment(
                 cfg.GraphicsBackend,
                 LogInfo,
@@ -218,7 +280,7 @@ public static class Bootstrap
             InstallDynamicResolvers(LogInfo);
             try
             {
-                return HostEntry.RunGameHost(cfg, _gameDir, displaySession.EffectiveBackend, displaySession.Dispose, fileLogger);
+                return HostEntry.RunGameHost(cfg, _gameDir, displaySession.EffectiveBackend, displaySession.Dispose, fileLogger, updateCheckTask);
             }
             catch (Exception ex)
             {
@@ -232,6 +294,8 @@ public static class Bootstrap
         }
         finally
         {
+            updateCts?.Cancel();
+            updateCts?.Dispose();
             fileLogger?.Dispose();
         }
     }
@@ -423,10 +487,18 @@ internal static class HostEntry
         string gameDir,
         string effectiveBackend,
         Action? onExitCleanup = null,
-        FileLogWriter? fileLogger = null)
+        FileLogWriter? fileLogger = null,
+        Task<UpdateCheckResult?>? updateCheckTask = null)
     {
         ServerRuntimeState.Config = cfg;
         ServerRuntimeState.FileLogger = fileLogger;
+        updateCheckTask?.ContinueWith(t =>
+        {
+            if (t.Status == TaskStatus.RanToCompletion && t.Result != null)
+            {
+                ServerRuntimeState.LatestUpdateResult = t.Result;
+            }
+        }, TaskScheduler.Default);
         ServerRuntimeState.CleanupOnExit = () =>
         {
             try

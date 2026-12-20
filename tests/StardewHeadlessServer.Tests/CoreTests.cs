@@ -10,6 +10,7 @@ namespace StardewHeadlessServer.Tests;
 /// <summary>
 /// ServerConfig、AdminStore 与 CommandParser 纯逻辑单元测试。
 /// </summary>
+[Collection("EnvVars")]
 public class CoreTests
 {
     [Fact]

@@ -50,6 +50,12 @@
     "maxFileSizeMb": 20,
     "maxFiles": 30
   },
+  "updateCheck": {
+    "enabled": true,
+    "repository": "Zennho/StardewHeadlessServer",
+    "timeoutSeconds": 5,
+    "includePrerelease": false
+  },
   "graphicsBackend": "auto",
   "verbose": false
 }
