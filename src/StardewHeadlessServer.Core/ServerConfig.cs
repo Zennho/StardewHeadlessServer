@@ -90,6 +90,9 @@ public sealed class ServerConfig
     /// <summary>最大同时在线玩家数（含虚拟主机占位，原版上限通常为 8）。</summary>
     public int MaxPlayers { get; set; } = 8;
 
+    /// <summary>图形后端选择（auto / nullgl / offscreen / xvfb / native；auto 在 Linux 下默认 nullgl）。</summary>
+    public string GraphicsBackend { get; set; } = "auto";
+
     /// <summary>是否输出详细调试日志。</summary>
     public bool Verbose { get; set; }
 
@@ -132,6 +135,7 @@ public sealed class ServerConfig
         public WhitelistSectionDto? Whitelist { get; set; } = new();
         public SteamCmdSectionDto? SteamCmd { get; set; } = new();
         public ModsSectionDto? Mods { get; set; } = new();
+        public string? GraphicsBackend { get; set; } = "auto";
         public bool? Verbose { get; set; } = false;
     }
 
@@ -354,6 +358,7 @@ public sealed class ServerConfig
             Whitelist = new WhitelistSectionDto { Enabled = null },
             SteamCmd = new SteamCmdSectionDto(),
             Mods = new ModsSectionDto(),
+            GraphicsBackend = "auto",
             Verbose = false
         };
 
@@ -489,6 +494,7 @@ public sealed class ServerConfig
             throw new ArgumentException($"配置项 steamCmd.appId 必须为正整数（当前: {SteamCmd.AppId}）。");
         }
         _ = SteamCmdInstaller.ResolvePlatformType(SteamCmd.Platform);
+        GraphicsBackend = LinuxDisplayHelper.NormalizeGraphicsBackend(GraphicsBackend);
     }
 
     /// <summary>
@@ -553,6 +559,7 @@ public sealed class ServerConfig
                 AllowMenus = new List<string>(Mods.AllowMenus),
                 ExtraSmapiArgs = new List<string>(Mods.ExtraSmapiArgs)
             },
+            GraphicsBackend = GraphicsBackend,
             Verbose = Verbose
         };
 
@@ -631,6 +638,11 @@ public sealed class ServerConfig
         {
             cfg.Mods.SkipDraw = ParseBoolEnv("MODS_SKIP_DRAW", modsSkipDraw);
         }
+        var graphicsBackend = Environment.GetEnvironmentVariable("GRAPHICS_BACKEND");
+        if (!string.IsNullOrWhiteSpace(graphicsBackend))
+        {
+            cfg.GraphicsBackend = graphicsBackend.Trim();
+        }
     }
 
     private static bool ParseBoolEnv(string name, string raw)
@@ -669,6 +681,7 @@ public sealed class ServerConfig
         cfg.SaveName = string.IsNullOrWhiteSpace(dto.SaveName) ? null : dto.SaveName.Trim();
         if (dto.MaxPlayers.HasValue) cfg.MaxPlayers = dto.MaxPlayers.Value;
         if (dto.MaxBackups.HasValue) cfg.MaxBackups = dto.MaxBackups.Value;
+        if (!string.IsNullOrWhiteSpace(dto.GraphicsBackend)) cfg.GraphicsBackend = dto.GraphicsBackend.Trim();
         if (dto.Verbose.HasValue) cfg.Verbose = dto.Verbose.Value;
 
         if (dto.Admins != null)
@@ -782,7 +795,8 @@ public sealed class ServerConfig
             or "--mods-dir"
             or "--smapi-version"
             or "--smapi-zip"
-            or "--mod-farm" => true,
+            or "--mod-farm"
+            or "--graphics-backend" => true,
         _ => false
     };
 
@@ -935,6 +949,9 @@ public sealed class ServerConfig
                     break;
                 case "--smapi-zip":
                     cfg.Mods.SmapiZipPath = RequireValue(args, ref i, arg).Trim();
+                    break;
+                case "--graphics-backend":
+                    cfg.GraphicsBackend = RequireValue(args, ref i, arg).Trim();
                     break;
                 case "--verbose":
                     cfg.Verbose = true;
@@ -1097,9 +1114,11 @@ public sealed class ServerConfig
           --whitelist-name <n..> 追加预设白名单角色名
           --max-backups <0..365> 覆盖每日自动存档备份保留份数（0 关闭）
           --max-players <2..16|64> 覆盖最大玩家数（SMAPI 模式可放宽至 64）
+          --graphics-backend <m> 覆盖图形后端（auto/nullgl/offscreen/xvfb/native；Linux 下 auto=nullgl）
           --verbose              输出详细调试日志
 
         常用环境变量（适合 Docker / CI 部署）:
+          GRAPHICS_BACKEND                图形后端（auto/nullgl/offscreen/xvfb/native）
           MODS_ENABLED=true|false         启用或关闭 SMAPI 托管模式
           MODS_DIR                        第三方 Mod 目录（默认 ./mods）
           SMAPI_AUTO_INSTALL=true|false   缺失 SMAPI 时是否自动下载安装

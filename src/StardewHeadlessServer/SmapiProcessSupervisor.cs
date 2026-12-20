@@ -34,7 +34,7 @@ public static class SmapiProcessSupervisor
     /// <summary>
     /// 释放内嵌桥接资产并托管运行 SMAPI 子进程，返回子进程退出码。
     /// </summary>
-    public static int Run(ServerConfig cfg, string gameDir, Action? onExitCleanup = null)
+    public static int Run(ServerConfig cfg, string gameDir, string effectiveGraphicsBackend, Action? onExitCleanup = null)
     {
         var fullSaveDir = Path.GetFullPath(cfg.SaveDir);
         var fullModsDir = Path.GetFullPath(cfg.Mods.ModsDir);
@@ -87,6 +87,11 @@ public static class SmapiProcessSupervisor
         psi.Environment["STARDEW_HEADLESS_CONFIG"] = cfg.ConfigPath;
         psi.Environment["STARDEW_HEADLESS_RUNTIME_CONFIG"] = effectiveConfigPath;
         psi.Environment["STARDEW_HEADLESS_SHUTDOWN_SIGNAL"] = signalPath;
+        psi.Environment["STARDEW_HEADLESS_GRAPHICS_BACKEND"] = effectiveGraphicsBackend;
+        if (string.Equals(effectiveGraphicsBackend, "nullgl", StringComparison.OrdinalIgnoreCase))
+        {
+            psi.Environment["SDL_VIDEODRIVER"] = "dummy";
+        }
         psi.Environment["SDL_AUDIODRIVER"] = "dummy";
         if (OperatingSystem.IsMacOS())
         {

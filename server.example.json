@@ -44,5 +44,6 @@
     "allowMenus": [],
     "extraSmapiArgs": []
   },
+  "graphicsBackend": "auto",
   "verbose": false
 }

@@ -1,13 +1,15 @@
 using System;
 using System.Reflection;
+using StardewHeadlessServer.Core;
 
 /// <summary>
 /// .NET 6 DOTNET_STARTUP_HOOKS 入口（必须位于全局命名空间，严禁添加 namespace）。
-/// 在 SMAPI Program.Main() 之前完成无头音频变量设置、禁用 SDL 窗口显示及预置 NullSDKHelper。
+/// 在 SMAPI Program.Main() 之前完成无头音频变量设置、可选 HeadlessNullGL 后端注入、禁用 SDL 窗口显示及预置 NullSDKHelper。
 /// </summary>
 internal static class StartupHook
 {
     private static readonly object Sync = new();
+    private static bool _useNullGl;
     private static bool _windowShowPatched;
     private static bool _nullSdkInjected;
 
@@ -20,6 +22,13 @@ internal static class StartupHook
             if (OperatingSystem.IsMacOS())
             {
                 Environment.SetEnvironmentVariable("SDL_HINT_MAC_BACKGROUND_APP", "1");
+            }
+
+            var graphicsBackend = Environment.GetEnvironmentVariable("STARDEW_HEADLESS_GRAPHICS_BACKEND");
+            if (string.Equals(graphicsBackend, "nullgl", StringComparison.OrdinalIgnoreCase))
+            {
+                _useNullGl = true;
+                Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", "dummy");
             }
 
             AppDomain.CurrentDomain.AssemblyLoad += OnAssemblyLoad;
@@ -57,7 +66,17 @@ internal static class StartupHook
             {
                 if (!_windowShowPatched)
                 {
-                    _windowShowPatched = TrySuppressSdlWindowShow(assembly);
+                    if (_useNullGl)
+                    {
+                        _windowShowPatched = HeadlessNullGl.Install(
+                            assembly,
+                            msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] [StartupHook] {msg}"),
+                            msg => Console.Error.WriteLine($"[StardewHeadless StartupHook] {msg}"));
+                    }
+                    else
+                    {
+                        _windowShowPatched = TrySuppressSdlWindowShow(assembly);
+                    }
                 }
             }
         }

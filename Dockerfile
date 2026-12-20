@@ -5,7 +5,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 
-# 安装 Xvfb、软件 OpenGL、SDL2 与 32 位 SteamCMD 运行依赖
+# 安装精简运行依赖与 32 位 SteamCMD 支持（默认启用零依赖 NullGL 后端，无需 Xvfb/Mesa/X11/OpenGL）
 RUN dpkg --add-architecture i386 \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -13,21 +13,6 @@ RUN dpkg --add-architecture i386 \
         curl \
         tar \
         unzip \
-        xvfb \
-        xauth \
-        libgl1 \
-        libgl1-mesa-dri \
-        libegl1 \
-        libx11-6 \
-        libxcursor1 \
-        libxext6 \
-        libxi6 \
-        libxrandr2 \
-        libxss1 \
-        libxxf86vm1 \
-        libasound2t64 \
-        libpulse0 \
-        libsdl2-2.0-0 \
         libfontconfig1 \
         libicu74 \
         zlib1g \
@@ -52,7 +37,8 @@ ENV STEAMCMD_ENABLED=true \
     STEAMCMD_DIR=/data/steamcmd \
     STEAM_INSTALL_DIR=/data/game \
     MODS_DIR=/data/mods \
-    LIBGL_ALWAYS_SOFTWARE=1 \
+    GRAPHICS_BACKEND=nullgl \
+    SDL_VIDEODRIVER=dummy \
     SDL_AUDIODRIVER=dummy
 
 EXPOSE 24642/udp
@@ -69,7 +55,7 @@ RUN chmod +x /app/stardew-headless
 # 目标 2（默认）：从 GitHub Releases 下载指定版本单文件二进制
 FROM runtime-base AS from-release
 ARG GITHUB_REPO=Zennho/StardewHeadlessServer
-ARG RELEASE_VERSION=v1.2.0
+ARG RELEASE_VERSION=v1.3.0
 RUN curl -fsSL "https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_VERSION}/stardew-headless-${RELEASE_VERSION}-linux-x64.tar.gz" \
         | tar -xzf - -C /tmp \
     && mv "/tmp/stardew-headless-${RELEASE_VERSION}-linux-x64/stardew-headless" /app/stardew-headless \

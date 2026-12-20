@@ -139,7 +139,8 @@ public static class Bootstrap
             }
         }
 
-        var displaySession = LinuxDisplayHelper.EnsureLinuxDisplay(
+        var displaySession = LinuxDisplayHelper.PrepareGraphicsEnvironment(
+            cfg.GraphicsBackend,
             msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"),
             msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}"));
         AppDomain.CurrentDomain.ProcessExit += (_, _) => displaySession.Dispose();
@@ -148,7 +149,7 @@ public static class Bootstrap
         {
             try
             {
-                return SmapiProcessSupervisor.Run(cfg, _gameDir, displaySession.Dispose);
+                return SmapiProcessSupervisor.Run(cfg, _gameDir, displaySession.EffectiveBackend, displaySession.Dispose);
             }
             catch (Exception ex)
             {
@@ -169,7 +170,7 @@ public static class Bootstrap
         InstallDynamicResolvers();
         try
         {
-            return HostEntry.RunGameHost(cfg, _gameDir, displaySession.Dispose);
+            return HostEntry.RunGameHost(cfg, _gameDir, displaySession.EffectiveBackend, displaySession.Dispose);
         }
         catch (Exception ex)
         {
@@ -364,7 +365,7 @@ public static class Bootstrap
 internal static class HostEntry
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static int RunGameHost(ServerConfig cfg, string gameDir, Action? onExitCleanup = null)
+    internal static int RunGameHost(ServerConfig cfg, string gameDir, string effectiveBackend, Action? onExitCleanup = null)
     {
         ServerRuntimeState.Config = cfg;
         ServerRuntimeState.CleanupOnExit = onExitCleanup;
@@ -393,7 +394,20 @@ internal static class HostEntry
         // 必须在任何游戏类型静态初始化前先绑定 HeadlessHooks 回调
         HeadlessPatches.ApplyAll();
         ConfigureTitleContainer(gameDir);
-        SuppressSdlWindowShow();
+        if (string.Equals(effectiveBackend, "nullgl", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!HeadlessNullGl.Install(
+                    typeof(Microsoft.Xna.Framework.Game).Assembly,
+                    ServerRuntimeState.LogInfo,
+                    ServerRuntimeState.LogWarn))
+            {
+                throw new InvalidOperationException("HeadlessNullGL 后端安装失败。");
+            }
+        }
+        else
+        {
+            SuppressSdlWindowShow();
+        }
         InstallNullSdkHelper();
         StartConsoleReaderThread();
 

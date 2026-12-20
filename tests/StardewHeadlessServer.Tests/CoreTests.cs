@@ -1,6 +1,7 @@
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Runtime.InteropServices;
 using StardewHeadlessServer.Core;
 using Xunit;
 
@@ -677,6 +678,234 @@ public class CoreTests
                 Directory.Delete(tmp, recursive: true);
             }
         }
+    }
+
+    [Fact]
+    public void ServerConfig_GraphicsBackend_AutoCreatesEnvCliAndValidation()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"sd_gfx_cfg_{Guid.NewGuid():N}");
+        var prevEnv = Environment.GetEnvironmentVariable("GRAPHICS_BACKEND");
+        try
+        {
+            var initCfg = ServerConfig.LoadFromConfigAndArgs(new[] { "--init-config" }, tmp);
+            var json = File.ReadAllText(initCfg.ConfigPath);
+            Assert.Contains("\"graphicsBackend\": \"auto\"", json);
+
+            // JSON 读取
+            var customPath = Path.Combine(tmp, "custom.json");
+            File.WriteAllText(customPath, """{ "graphicsBackend": "OFFSCREEN" }""");
+            var fromJson = ServerConfig.LoadFromConfigAndArgs(new[] { "-c", customPath }, tmp);
+            Assert.Equal("offscreen", fromJson.GraphicsBackend);
+
+            // 环境变量覆盖 JSON
+            Environment.SetEnvironmentVariable("GRAPHICS_BACKEND", "NullGL");
+            var fromEnv = ServerConfig.LoadFromConfigAndArgs(new[] { "-c", customPath }, tmp);
+            Assert.Equal("nullgl", fromEnv.GraphicsBackend);
+
+            // CLI 覆盖环境变量
+            var fromCli = ServerConfig.LoadFromConfigAndArgs(
+                new[] { "-c", customPath, "--graphics-backend", "xvfb" },
+                tmp);
+            Assert.Equal("xvfb", fromCli.GraphicsBackend);
+
+            // 非法值拒绝
+            Assert.Throws<ArgumentException>(() =>
+                ServerConfig.LoadFromConfigAndArgs(new[] { "--graphics-backend", "vulkan" }, tmp));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GRAPHICS_BACKEND", prevEnv);
+            if (Directory.Exists(tmp))
+            {
+                Directory.Delete(tmp, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void LinuxDisplayHelper_ResolveBackendAndPrepareNullGl()
+    {
+        Assert.Equal("nullgl", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("auto", isLinuxOverride: true));
+        Assert.Equal("native", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("auto", isLinuxOverride: false));
+        Assert.Equal("nullgl", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("NULLGL", isLinuxOverride: false));
+        Assert.Equal("offscreen", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("offscreen", isLinuxOverride: true));
+        Assert.Equal("xvfb", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("xvfb", isLinuxOverride: true));
+        Assert.Equal("native", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("native", isLinuxOverride: true));
+        Assert.Throws<ArgumentException>(() => LinuxDisplayHelper.NormalizeGraphicsBackend("directx"));
+
+        var prevVideo = Environment.GetEnvironmentVariable("SDL_VIDEODRIVER");
+        try
+        {
+            Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", null);
+            using var session = LinuxDisplayHelper.PrepareGraphicsEnvironment("nullgl", _ => { }, _ => { });
+            Assert.Equal("nullgl", session.EffectiveBackend);
+            Assert.Null(session.DisplayNumber);
+            Assert.False(session.UsedOffscreenFallback);
+            Assert.Equal("dummy", Environment.GetEnvironmentVariable("SDL_VIDEODRIVER"));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", prevVideo);
+        }
+    }
+
+    [Fact]
+    public unsafe void HeadlessNullGl_MemoryTexturesBuffersAndQueriesWork()
+    {
+        HeadlessNullGl.ResetStateForTests();
+
+        var glGetError = (delegate* unmanaged[Cdecl]<int>)HeadlessNullGl.GetProcAddress("glGetError");
+        var glGetString = (delegate* unmanaged[Cdecl]<int, IntPtr>)HeadlessNullGl.GetProcAddress("glGetString");
+        var glGetIntegerv = (delegate* unmanaged[Cdecl]<int, int*, void>)HeadlessNullGl.GetProcAddress("glGetIntegerv");
+        var glPixelStorei = (delegate* unmanaged[Cdecl]<int, int, void>)HeadlessNullGl.GetProcAddress("glPixelStorei");
+        var glGenTextures = (delegate* unmanaged[Cdecl]<int, int*, void>)HeadlessNullGl.GetProcAddress("glGenTextures");
+        var glBindTexture = (delegate* unmanaged[Cdecl]<int, int, void>)HeadlessNullGl.GetProcAddress("glBindTexture");
+        var glDeleteTextures = (delegate* unmanaged[Cdecl]<int, int*, void>)HeadlessNullGl.GetProcAddress("glDeleteTextures");
+        var glTexImage2D = (delegate* unmanaged[Cdecl]<int, int, int, int, int, int, int, int, IntPtr, void>)HeadlessNullGl.GetProcAddress("glTexImage2D");
+        var glTexSubImage2D = (delegate* unmanaged[Cdecl]<int, int, int, int, int, int, int, int, IntPtr, void>)HeadlessNullGl.GetProcAddress("glTexSubImage2D");
+        var glGetTexImage = (delegate* unmanaged[Cdecl]<int, int, int, int, IntPtr, void>)HeadlessNullGl.GetProcAddress("glGetTexImage");
+        var glCompressedTexImage2D = (delegate* unmanaged[Cdecl]<int, int, int, int, int, int, int, IntPtr, void>)HeadlessNullGl.GetProcAddress("glCompressedTexImage2D");
+        var glCompressedTexSubImage2D = (delegate* unmanaged[Cdecl]<int, int, int, int, int, int, int, int, IntPtr, void>)HeadlessNullGl.GetProcAddress("glCompressedTexSubImage2D");
+        var glGetCompressedTexImage = (delegate* unmanaged[Cdecl]<int, int, IntPtr, void>)HeadlessNullGl.GetProcAddress("glGetCompressedTexImage");
+        var glGenBuffers = (delegate* unmanaged[Cdecl]<int, int*, void>)HeadlessNullGl.GetProcAddress("glGenBuffers");
+        var glBindBuffer = (delegate* unmanaged[Cdecl]<int, int, void>)HeadlessNullGl.GetProcAddress("glBindBuffer");
+        var glBufferData = (delegate* unmanaged[Cdecl]<int, IntPtr, IntPtr, int, void>)HeadlessNullGl.GetProcAddress("glBufferData");
+        var glBufferSubData = (delegate* unmanaged[Cdecl]<int, IntPtr, IntPtr, IntPtr, void>)HeadlessNullGl.GetProcAddress("glBufferSubData");
+        var glMapBuffer = (delegate* unmanaged[Cdecl]<int, int, IntPtr>)HeadlessNullGl.GetProcAddress("glMapBuffer");
+        var glUnmapBuffer = (delegate* unmanaged[Cdecl]<int, void>)HeadlessNullGl.GetProcAddress("glUnmapBuffer");
+        var glDeleteBuffers = (delegate* unmanaged[Cdecl]<int, int*, void>)HeadlessNullGl.GetProcAddress("glDeleteBuffers");
+        var glCreateShader = (delegate* unmanaged[Cdecl]<int, int>)HeadlessNullGl.GetProcAddress("glCreateShader");
+        var glGetShaderiv = (delegate* unmanaged[Cdecl]<int, int, int*, void>)HeadlessNullGl.GetProcAddress("glGetShaderiv");
+        var glCreateProgram = (delegate* unmanaged[Cdecl]<int>)HeadlessNullGl.GetProcAddress("glCreateProgram");
+        var glGetProgramiv = (delegate* unmanaged[Cdecl]<int, int, int*, void>)HeadlessNullGl.GetProcAddress("glGetProgramiv");
+        var glGetAttribLocation = (delegate* unmanaged[Cdecl]<int, IntPtr, int>)HeadlessNullGl.GetProcAddress("glGetAttribLocation");
+        var glCheckFramebufferStatus = (delegate* unmanaged[Cdecl]<int, int>)HeadlessNullGl.GetProcAddress("glCheckFramebufferStatus");
+
+        Assert.Equal(0, glGetError());
+        Assert.Equal("HeadlessNullGL", Marshal.PtrToStringAnsi(glGetString(0x1F01)));
+        Assert.Equal("3.3.0 HeadlessNullGL", Marshal.PtrToStringAnsi(glGetString(0x1F02)));
+        Assert.Contains("GL_ARB_framebuffer_object", Marshal.PtrToStringAnsi(glGetString(0x1F03)));
+
+        int val = 0;
+        glGetIntegerv(0x0D33, &val);
+        Assert.Equal(8192, val);
+        glGetIntegerv(0x8B4D, &val);
+        Assert.Equal(16, val);
+
+        // 未压缩 RGB（3x2，非 4 字节对齐宽度 + UNPACK/PACK_ALIGNMENT=1）上传、局部更新、读回
+        int texId = 0;
+        glGenTextures(1, &texId);
+        Assert.True(texId > 0);
+        glBindTexture(0x0DE1, texId);
+        glGetIntegerv(0x8069, &val);
+        Assert.Equal(texId, val);
+
+        glPixelStorei(0x0CF5, 1); // UNPACK_ALIGNMENT
+        glPixelStorei(0x0D05, 1); // PACK_ALIGNMENT
+
+        byte[] rgb = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18 };
+        fixed (byte* pRgb = rgb)
+        {
+            glTexImage2D(0x0DE1, 0, 0x1907, 3, 2, 0, 0x1907, 0x1401, (IntPtr)pRgb);
+        }
+
+        // 更新 (1,1) 单个像素 (99, 100, 101)
+        byte[] patch = { 99, 100, 101 };
+        fixed (byte* pPatch = patch)
+        {
+            glTexSubImage2D(0x0DE1, 0, 1, 1, 1, 1, 0x1907, 0x1401, (IntPtr)pPatch);
+        }
+
+        byte[] readBack = new byte[rgb.Length];
+        fixed (byte* pOut = readBack)
+        {
+            glGetTexImage(0x0DE1, 0, 0x1907, 0x1401, (IntPtr)pOut);
+        }
+        var expectedRgb = (byte[])rgb.Clone();
+        expectedRgb[12] = 99;
+        expectedRgb[13] = 100;
+        expectedRgb[14] = 101;
+        Assert.Equal(expectedRgb, readBack);
+
+        // DXT1 压缩纹理（8x4 = 2 个 4x4 块 = 16 字节）全量上传、子块更新与读回
+        int compTexId = 0;
+        glGenTextures(1, &compTexId);
+        glBindTexture(0x0DE1, compTexId);
+        byte[] dxt1 = Enumerable.Range(0, 16).Select(i => (byte)(i + 10)).ToArray();
+        fixed (byte* pDxt = dxt1)
+        {
+            glCompressedTexImage2D(0x0DE1, 0, 0x83F1, 8, 4, 0, dxt1.Length, (IntPtr)pDxt);
+        }
+        byte[] dxtPatch = { 201, 202, 203, 204, 205, 206, 207, 208 };
+        fixed (byte* pDxtPatch = dxtPatch)
+        {
+            glCompressedTexSubImage2D(0x0DE1, 0, 4, 0, 4, 4, 0x83F1, dxtPatch.Length, (IntPtr)pDxtPatch);
+        }
+        byte[] dxtOut = new byte[16];
+        fixed (byte* pDxtOut = dxtOut)
+        {
+            glGetCompressedTexImage(0x0DE1, 0, (IntPtr)pDxtOut);
+        }
+        var expectedDxt = dxt1.Take(8).Concat(dxtPatch).ToArray();
+        Assert.Equal(expectedDxt, dxtOut);
+
+        // Buffer（VBO）数据读写一致性与回收
+        int bufId = 0;
+        glGenBuffers(1, &bufId);
+        glBindBuffer(0x8892, bufId);
+        byte[] bufData = { 10, 20, 30, 40, 50, 60, 70, 80 };
+        fixed (byte* pBuf = bufData)
+        {
+            glBufferData(0x8892, (IntPtr)bufData.Length, (IntPtr)pBuf, 0x88E4);
+        }
+        byte[] bufPatch = { 111, 122 };
+        fixed (byte* pBufPatch = bufPatch)
+        {
+            glBufferSubData(0x8892, (IntPtr)2, (IntPtr)bufPatch.Length, (IntPtr)pBufPatch);
+        }
+        IntPtr mapped = glMapBuffer(0x8892, 0x88B8);
+        Assert.NotEqual(IntPtr.Zero, mapped);
+        byte[] mappedCopy = new byte[bufData.Length];
+        Marshal.Copy(mapped, mappedCopy, 0, mappedCopy.Length);
+        glUnmapBuffer(0x8892);
+        Assert.Equal(new byte[] { 10, 20, 111, 122, 50, 60, 70, 80 }, mappedCopy);
+
+        // Shader / Program / FBO / 属性槽位上限校验（永远在 0..15 内）
+        int shader = glCreateShader(0x8B31);
+        int status = 0;
+        glGetShaderiv(shader, 0x8B81, &status);
+        Assert.Equal(1, status);
+        int infoLen = -1;
+        glGetShaderiv(shader, 0x8B84, &infoLen);
+        Assert.Equal(0, infoLen);
+
+        int program = glCreateProgram();
+        glGetProgramiv(program, 0x8B82, &status);
+        Assert.Equal(1, status);
+        for (int i = 0; i < 24; i++)
+        {
+            var namePtr = Marshal.StringToHGlobalAnsi($"attr_{i}");
+            try
+            {
+                int slot = glGetAttribLocation(program, namePtr);
+                Assert.InRange(slot, 0, 15);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(namePtr);
+            }
+        }
+        Assert.Equal(0x8CD5, glCheckFramebufferStatus(0x8D40));
+
+        // 清理回收计数校验
+        glDeleteTextures(1, &texId);
+        glDeleteTextures(1, &compTexId);
+        glDeleteBuffers(1, &bufId);
+        var stats = HeadlessNullGl.GetStats();
+        Assert.Equal(0, stats.LiveTextures);
+        Assert.Equal(0, stats.LiveBuffers);
+        Assert.True(stats.TexUploads >= 4);
+        Assert.True(stats.TexReads >= 2);
     }
 
     private static void CreateSyntheticSmapiInstallerZip(string zipPath)

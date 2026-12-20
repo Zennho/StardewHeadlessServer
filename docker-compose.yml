@@ -7,7 +7,7 @@ services:
       target: from-release
       args:
         GITHUB_REPO: Zennho/StardewHeadlessServer
-        RELEASE_VERSION: v1.2.0
+        RELEASE_VERSION: v1.3.0
     container_name: stardew-headless
     ports:
       - "24642:24642/udp"
@@ -24,6 +24,8 @@ services:
       STEAM_INSTALL_DIR: "/data/game"
       STEAMCMD_DIR: "/data/steamcmd"
       STEAMCMD_PATH: "/opt/steamcmd/steamcmd.sh"
+      # 默认使用零依赖 NullGL 后端（无需 Xvfb/Mesa/X11）；可选 nullgl / offscreen / xvfb / native
+      GRAPHICS_BACKEND: "nullgl"
       # 设为 "true" 即可启用 SMAPI 托管模式；将第三方 Mod 解压至 ./data/mods
       MODS_ENABLED: "false"
       MODS_DIR: "/data/mods"

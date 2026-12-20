@@ -5,7 +5,7 @@
 启动入口为 **纯 C# 跨平台单文件自包含二进制（零 C/C++ 启动器、零 Shell 脚本依赖）**，支持 **macOS (`osx-x64`) / Linux (`linux-x64`) / Windows (`win-x64`)**，所有运行参数通过 **`server.json` 配置文件**管理：
 
 - **单二进制直启**：双击或直接运行 `stardew-headless`（Windows 为 `stardew-headless.exe`），自动读取同目录 `server.json`；若不存在会自动生成默认模板。
-- **零弹窗、零 GPU 渲染、零音频设备占用**：启动最早期设置 `SDL_AUDIODRIVER=dummy`（macOS 同步设置 `SDL_HINT_MAC_BACKGROUND_APP=1`），禁用 `Sdl+Window.Show` 并覆写 `BeginDraw() => false`。
+- **零弹窗、零 GPU 渲染、零音频/图形系统库依赖**：启动最早期设置 `SDL_AUDIODRIVER=dummy`（macOS 同步设置 `SDL_HINT_MAC_BACKGROUND_APP=1`），禁用 `Sdl+Window.Show` 并覆写 `BeginDraw() => false`。Linux 下默认启用纯 C# 内存 OpenGL 后端（`HeadlessNullGL` + `SDL_VIDEODRIVER=dummy`），无需安装 `Xvfb`、Mesa、EGL 或任何 X11 库（同时支持通过 `graphicsBackend` 切回 `offscreen`/`xvfb`/`native`）。
 - **与 Steam 客户端完全隔离**：注入 `NullSDKHelper`，可与 Steam 正版客户端同机双开直连 `127.0.0.1`。
 - **跨平台自动探测游戏目录**：支持 `server.json` 的 `gameDir` 字段、环境变量 `STARDEW_GAME_DIR`、Steam `libraryfolders.vdf` 解析及 macOS/Linux/Windows 默认路径。
 - **独立存档目录隔离与长期运维**：XML 存档位于 `<saveDir>/Saves`，支持每日自动 ZIP 备份与轮转清理（`<saveDir>/backups`）、管理员（`admins.json`）、白名单（`whitelist.json`）、封禁/解封、主农舍升级及 `NamingMenu`/`QuestionEvent` 防卡死兜底。
@@ -17,10 +17,10 @@
 ```text
 StardewHeadlessServer.slnx
 server.example.json                     # 参考配置模板
-Dockerfile                              # linux/amd64 无头容器（Xvfb + 软件 OpenGL + 预装 SteamCMD）
+Dockerfile                              # linux/amd64 极简无头容器（默认 NullGL，零 Xvfb/Mesa/X11 + 预装 SteamCMD）
 docker-compose.yml                      # Docker Compose 一键部署编排
 docker/
-└── entrypoint.sh                       # 容器入口（启动 Xvfb、持久化 Steam 会话并 exec 托管 PID 1）
+└── entrypoint.sh                       # 容器入口（持久化 Steam 会话并 exec 托管 PID 1，无需启动 Xvfb）
 src/
 ├── StardewGameReferences.props         # 公共正版游戏程序集编译期引用配置
 ├── StardewHeadlessServer.Core/         # 纯逻辑核心（配置、SteamCMD/SMAPI 安装器、管理员/白名单、备份、指令解析）
@@ -82,7 +82,7 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 
 Windows 下直接双击 `stardew-headless.exe` 或在终端执行 `.\stardew-headless.exe` 即可。
 
-> **Linux 无桌面服务器提示**：只要已安装 `xvfb` 与 Mesa（如 Ubuntu/Debian：`sudo apt-get update && sudo apt-get install -y xvfb libgl1-mesa-dri libgl1`），可直接运行 `./stardew-headless`，程序会自动在后台托管 `Xvfb` + `LIBGL_ALWAYS_SOFTWARE=1` 并在停服时回收，无需手动套 `xvfb-run`；未安装 `Xvfb` 时将尝试 `SDL_VIDEODRIVER=offscreen` 并给出清晰安装指引。也推荐直接使用下文 **Docker 一键部署**。
+> **Linux 无桌面服务器提示**：默认 `graphicsBackend: "auto"` 在 Linux 下自动启用零依赖纯 C# 内存 OpenGL 后端（`HeadlessNullGL` + `SDL_VIDEODRIVER=dummy`），**无需安装 `xvfb`、`libgl1`、`libegl1` 或任何 X11 包**即可直接运行 `./stardew-headless`（完整支持原版与 SMAPI 模式及 `Texture2D.GetData` 像素读写）。若遇到极少数依赖 GPU 光栅化 `RenderTarget2D` 回读的冷门 Mod，可通过 `--graphics-backend offscreen` 或 `--graphics-backend xvfb` 切回真实软件 OpenGL（需自行安装 Mesa/Xvfb）。也推荐直接使用下文 **Docker 一键部署**。
 
 ## 无 Steam 客户端部署（内置 SteamCMD 自动拉取/更新）
 
@@ -131,7 +131,7 @@ Windows 下直接双击 `stardew-headless.exe` 或在终端执行 `.\stardew-hea
 
 ## Docker 一键部署（Linux VPS 推荐）
 
-仓库提供开箱即用的 [`Dockerfile`](Dockerfile)（`linux/amd64`，内置 `Xvfb` + Mesa 软件渲染 + 32 位 `SteamCMD`）与 [`docker-compose.yml`](docker-compose.yml)，所有配置、存档、备份、游戏文件与 Steam 会话均持久化在 `./data` 卷中：
+仓库提供开箱即用的 [`Dockerfile`](Dockerfile)（`linux/amd64`，默认启用零依赖 `NullGL` 后端，不含 Xvfb/Mesa/X11，仅含精简运行库与 32 位 `SteamCMD`）与 [`docker-compose.yml`](docker-compose.yml)，所有配置、存档、备份、游戏文件与 Steam 会话均持久化在 `./data` 卷中：
 
 ```bash
 # 1. 首次交互登录并拉取正版游戏到 ./data/game（凭证缓存于 ./data/steam-home）
@@ -203,6 +203,7 @@ docker compose stop
     "allowMenus": [],
     "extraSmapiArgs": []
   },
+  "graphicsBackend": "auto",
   "verbose": false
 }
 ```
@@ -243,6 +244,7 @@ docker compose stop
 | `mods.installConsoleCommandsMod` | `true` | 安装 SMAPI 时是否自动补充 `ConsoleCommands` Mod 至 `modsDir` |
 | `mods.allowMenus` | `[]` | 允许在虚拟主机上保留、不被自动关闭的 Mod 菜单类型名 |
 | `mods.extraSmapiArgs` | `[]` | 透传给 `StardewModdingAPI` 的额外命令行参数 |
+| `graphicsBackend` | `"auto"` | 图形后端：`auto`（Linux 默认 `nullgl`，macOS/Windows 默认 `native`）、`nullgl`（纯 C# 内存 OpenGL，零图形库依赖）、`offscreen`、`xvfb`、`native`；支持 `GRAPHICS_BACKEND` 与 `--graphics-backend` |
 | `verbose` | `false` | 是否输出详细调试日志 |
 
 > 仍保留可选 CLI 覆盖参数（如 `--port`、`--game-dir`、`--save-dir`、`--admin`、`--admin-name`、`--whitelist`、`--verbose` 等），优先级高于 `server.json`，便于临时调试；运行 `./stardew-headless --help` 查看完整清单。
