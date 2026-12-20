@@ -176,8 +176,14 @@ public static class HeadlessPatchHandlers
         try
         {
             _ = message.Reader.ReadInt64(); // recipientID
-            _ = message.Reader.ReadEnum<LocalizedContentManager.LanguageCode>();
+            var language = message.Reader.ReadEnum<LocalizedContentManager.LanguageCode>();
             string text = message.Reader.ReadString();
+
+            // 记录客户端语言：后续回复必须使用同一语言，否则中文会被英文点阵字体渲染成方框。
+            if (message.SourceFarmer != null)
+            {
+                ServerRuntimeState.RememberPlayerLanguage(message.SourceFarmer.UniqueMultiplayerID, language);
+            }
 
             var trimmed = text?.Trim() ?? string.Empty;
             if (CommandParser.TryExtractChatCommand(text, out var cmd))
@@ -215,11 +221,12 @@ public static class HeadlessPatchHandlers
         ServerRuntimeState.LogInfo(
             $"[JOIN] name={farmer.Name} id={farmer.UniqueMultiplayerID} admin={isAdmin} loc={farmer.currentLocation?.NameOrUniqueName}");
 
-        var greeting = string.IsNullOrWhiteSpace(farmer.Name) ? "Welcome!" : $"Welcome {farmer.Name}!";
-        var welcome = isAdmin
-            ? $"{greeting} Your ID={farmer.UniqueMultiplayerID} [ADMIN]. Use !help for commands."
-            : $"{greeting} Your ID={farmer.UniqueMultiplayerID}. Use !help (add ID to server.json or run 'admin add {farmer.UniqueMultiplayerID}' in console).";
-        CommandExecutor.SendPrivateReply(peer, welcome);
+        var chat = new ChatReply(farmer, isConsole: false);
+        chat.Send(new ChatBlock()
+            .Line(chat.T($"欢迎，{farmer.Name}！", $"Welcome, {farmer.Name}!"))
+            .Item(chat.T("你的 ID", "your ID"), farmer.UniqueMultiplayerID.ToString(),
+                  chat.T(isAdmin ? "管理员" : "成员", isAdmin ? "admin" : "member"))
+            .Item(chat.T("输入 !help 查看服务器指令", "type !help for the command list")));
     }
 
     /// <summary>记录游戏退出事件。</summary>

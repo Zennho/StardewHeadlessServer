@@ -39,7 +39,7 @@
 | `7` / `0x07` | `locationSprites` | 双向 | 是 | `bool isStructure`, `string locName`, `int32 count`, `TemporaryAnimatedSprite[count]` | 反序列化临时精灵并给 `ticksBeforeAnimationStart` 加上插值 tick 后加入地点 |
 | `8` / `0x08` | `characterWarp` | C→S（双端均实现读取） | 否 | `bool srcIsStruct`, `string srcLocName`, `Guid npcGuid`, `bool dstIsStruct`, `string dstLocName`, `Vector2 pos` | 按 GUID 定位 NPC 并执行 `Game1.warpCharacter` |
 | `9` / `0x09` | `availableFarmhands` | S→C | 否 | `int32 year`, `int32 seasonIndex`, `int32 dayOfMonth`, `byte count`, `NetRef<Farmer>.WriteFull[count]`（带 XML Serializer） | 客户端置 `hasHandshaked = true` 并填充农夫列表；非菜单态自动选首个空位，无空位则断线报 `ServerFull` |
-| `10` / `0x0A` | `chatMessage` | 双向 | 否（定向转发） | `int64 recipientID`（`0`=`AllPlayers`）, `int16 LanguageCode`, `string message` | 服务端若目标为 `0` 或主机 ID 则本地显示，并按 `recipientID` 定向转发 |
+| `10` / `0x0A` | `chatMessage` | 双向 | 否（定向转发） | `int64 recipientID`（`0`=`AllPlayers`）, `int16 LanguageCode`, `string message` | 服务端若目标为 `0` 或主机 ID 则本地显示，并按 `recipientID` 定向转发；客户端用 `LanguageCode` 选取 `ChatBox.messageFont(language)` 渲染（跨语言回包必须回传收件人语言，否则中文缺字形显示为方框） |
 | `11` / `0x0B` | `connectionMessage` | S→C | 否 | `string translationKey` | 仅客户端 `Client.cs` 拦截，加载本地化文本存入 `connectionMessage`（如等待主机加载/空闲提示） |
 | `12` / `0x0C` | `worldDelta` | 双向 | 是 | `byte[] delta` (`NetWorldState.Write`) | 强制 `InterpolationTicks = 0` 执行增量同步与 `WriteToGame1()`；若 `timeOfDay` 变更则触发十分钟时钟更新 |
 | `13` / `0x0D` | `teamDelta` | 双向 | 是 | `byte[] delta` (`FarmerTeam.Write`) | 对 `Game1.player.teamRoot` 执行 `readObjectDelta` |
@@ -64,6 +64,8 @@
 | `32` / `0x20` | `chestHitSync` | 双向 | 否 | `byte ChestHitMessageType`, + 子参数 | 转发 `ChestHitSynchronizer.ProcessMessage`（见第 4.4 节） |
 | `33` / `0x21` | `dedicatedServerSync` | C→S | 否 | `byte DedicatedServerMessageType`：<br>• `0 (EventDone)`：`string locName`, `byte isStruct`, `string eventId`<br>• `1 (HostAction)`：`string action` + 参数 | 转发 `DedicatedServer.ProcessMessage` |
 | `127` / `0x7F` | `compressed` | — | — | 见 [01-architecture-overview.md](01-architecture-overview.md) 第 4 节 | 正常应在传输成帧层解压；抵达分发层仅打警告日志 |
+
+> **聊天渲染要点（msg `10`）**：客户端按 `recipientID` 分派两种格式——`0`（`Multiplayer.AllPlayers`）走 `Strings\UI:Chat_ChatMessageFormat`（白色，可用 `[red]` / `[blue]` 等颜色标签，但一条消息只应用首个颜色）；定向到具体玩家则走 `Chat_PrivateMessageFormat`（深青色，颜色标签会被忽略）。消息里的 `\n` 会被 `Game1.parseText` 改写为本机换行后再按 `Environment.NewLine` 拆分，因此可以安全地用换行发送多行区块；`LanguageCode` 只影响字体选择，不影响本地化格式串的读取。
 
 ### 2.1 `warpFarmer`（msg `5`）标志位常量
 - `0x01`：`WARP_FLAG_STRUCTURE`（目标为建筑内部结构）

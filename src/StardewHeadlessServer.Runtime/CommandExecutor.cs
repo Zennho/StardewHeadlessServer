@@ -77,22 +77,15 @@ public static class CommandExecutor
 
     private static void Execute(Farmer? sender, bool isAdmin, bool isConsole, ParsedCommand cmd)
     {
-        void Reply(string message)
-        {
-            if (sender != null)
-            {
-                SendPrivateReply(sender.UniqueMultiplayerID, message);
-            }
-            if (isConsole || ServerRuntimeState.Config.Verbose)
-            {
-                ServerRuntimeState.LogInfo($"[REPLY] {message}");
-            }
-        }
+        var chat = new ChatReply(sender, isConsole);
 
         void Deny()
         {
             var uid = sender?.UniqueMultiplayerID ?? 0;
-            Reply($"Permission denied: ID {uid} is not an admin. Add {uid} to server.json (admins.ids) or run 'admin add {uid}' in server console.");
+            chat.Send(new ChatBlock()
+                .Line(chat.T("没有权限", "Permission denied"))
+                .Item(chat.T("你不是管理员", "you are not an admin"), chat.T($"你的 ID {uid}", $"your ID {uid}"))
+                .Item(chat.T("把该 ID 加入 server.json 的 admins.ids 即可", "add this ID to admins.ids in server.json")));
         }
 
         int maxCabins = ServerRuntimeState.GetMaxCabinsLimit();
@@ -100,14 +93,7 @@ public static class CommandExecutor
         switch (cmd.Verb)
         {
             case "help":
-                if (isAdmin)
-                {
-                    Reply("Public: !whoami, !who, !time, !status, !mods, !help | Admin: !pause, !resume, !settime <600..2600>, !sleep, !save, !backup, !backups, !buildcabin [n], !upgradehouse [1..3], !money <val>, !kick, !ban, !unban, !bans, !whitelist, !admin, !stop");
-                }
-                else
-                {
-                    Reply("Commands: !whoami, !who, !time, !status, !mods, !help (Admin only: !pause, !resume, !settime, !sleep, !save, !backup, !buildcabin, !upgradehouse, !kick, !ban, !unban, !whitelist, !money, !admin)");
-                }
+                chat.Send(BuildHelp(chat.IsChinese, isAdmin));
                 return;
 
             case "mods":
@@ -115,54 +101,80 @@ public static class CommandExecutor
                 var provider = ServerRuntimeState.LoadedModsProvider;
                 if (provider == null)
                 {
-                    Reply("Running in vanilla headless mode (SMAPI disabled; set mods.enabled=true to load mods).");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("原版无头模式", "Vanilla headless mode"))
+                        .Item(chat.T("未启用 SMAPI，无第三方 Mod", "SMAPI is disabled, no third-party mods")));
                     return;
                 }
+
                 var mods = provider();
+                var block = new ChatBlock().Line(chat.T($"已加载 Mod {mods.Count} 个", $"Loaded mods ({mods.Count})"));
                 if (mods.Count == 0)
                 {
-                    Reply("SMAPI active — Loaded mods (0): none");
-                    return;
+                    block.Item(chat.T("无", "none"));
                 }
-                Reply($"Loaded mods ({mods.Count}): {string.Join(", ", mods)}");
+                foreach (var mod in mods.Take(6))
+                {
+                    block.Item(ChatText.ShortMod(mod));
+                }
+                if (mods.Count > 6)
+                {
+                    block.Item(chat.T($"另有 {mods.Count - 6} 个", $"{mods.Count - 6} more"));
+                }
+                chat.Send(block);
                 return;
             }
 
             case "whoami":
+            {
                 if (sender == null)
                 {
-                    Reply("Console (virtual host / full admin).");
+                    chat.Say("控制台（虚拟主机 / 全部权限）", "Console (virtual host / full admin).");
                     return;
                 }
-                Reply(
-                    $"Name={sender.Name}, ID={sender.UniqueMultiplayerID}, Role={(isAdmin ? "ADMIN" : "PLAYER")}, Loc={sender.currentLocation?.NameOrUniqueName ?? "?"}, Money={Game1.player.Money}g");
+
+                chat.Send(new ChatBlock()
+                    .Line(chat.T("你的信息", "Your info"))
+                    .Item(chat.T("名称", "name"), sender.Name, chat.T("身份", "role"), chat.T(isAdmin ? "管理员" : "成员", isAdmin ? "admin" : "member"))
+                    .Item("ID", sender.UniqueMultiplayerID.ToString(), chat.T("金币", "gold") + $" {sender.Money}g")
+                    .Item(chat.T("位置", "location"), GameText.Location(sender.currentLocation, chat.IsChinese)));
                 return;
+            }
 
             case "who":
             {
                 var players = GetRealOnlineFarmers();
+                var block = new ChatBlock().Line(chat.T(
+                    $"在线玩家 {players.Count}/{ServerRuntimeState.Config.MaxPlayers}",
+                    $"Online {players.Count}/{ServerRuntimeState.Config.MaxPlayers}"));
                 if (players.Count == 0)
                 {
-                    Reply("Online (0): none");
-                    return;
+                    block.Item(chat.T("暂无其他玩家在线", "no other players online"));
                 }
-                var parts = players.Select(f =>
+                foreach (var farmer in players.Take(ChatReply.MaxItemsPerBlock))
                 {
-                    var role = ServerRuntimeState.Admins.IsAdmin(f.UniqueMultiplayerID, f.Name) ? "[ADMIN]" : "";
-                    var name = string.IsNullOrWhiteSpace(f.Name) ? $"Farmer_{f.UniqueMultiplayerID}" : f.Name;
-                    return $"{name}({f.UniqueMultiplayerID}){role}@{f.currentLocation?.NameOrUniqueName ?? "?"}";
-                });
-                Reply($"Online ({players.Count}): {string.Join(", ", parts)}");
+                    block.Item(GameText.PlayerLine(farmer, chat.IsChinese));
+                }
+                if (players.Count > ChatReply.MaxItemsPerBlock)
+                {
+                    var rest = players.Count - ChatReply.MaxItemsPerBlock;
+                    block.Item(chat.T($"另有 {rest} 人未显示", $"{rest} more not shown"));
+                }
+                chat.Send(block);
                 return;
             }
 
             case "time":
             {
-                var pauseLabel = ServerRuntimeState.ManualPaused
-                    ? " [PAUSED:manual]"
-                    : (Game1.netWorldState.Value.IsPaused ? " [PAUSED:auto]" : "");
-                Reply(
-                    $"Y{Game1.year} {Game1.currentSeason} {Game1.dayOfMonth}, {Game1.timeOfDay / 100:00}:{Game1.timeOfDay % 100:00}, Online={GetRealOnlineFarmers().Count}{pauseLabel}");
+                var online = GetRealOnlineFarmers().Count;
+                var state = ServerRuntimeState.ManualPaused
+                    ? chat.T("手动暂停", "paused (manual)")
+                    : Game1.netWorldState.Value.IsPaused
+                        ? chat.T("自动暂停", "paused (auto)")
+                        : chat.T("运行中", "running");
+                chat.Send(new ChatBlock()
+                    .Line($"{GameText.Date(chat.IsChinese)} | {ChatText.Clock(Game1.timeOfDay)}")
+                    .Item(state, chat.T($"在线 {online} 人", $"online {online}")));
                 return;
             }
 
@@ -177,12 +189,23 @@ public static class CommandExecutor
                     ServerRuntimeState.GetCurrentSaveFolderLabel() + "_").Count;
                 var bans = Game1.bannedUsers?.Count ?? 0;
                 var weather = Game1.netWorldState?.Value?.GetWeatherForLocation("Default")?.Weather ?? "Sun";
-                var wl = ServerRuntimeState.Whitelist.Enabled ? "ON" : "OFF";
+                var whitelist = ServerRuntimeState.Whitelist.Enabled ? chat.T("开", "on") : chat.T("关", "off");
+                var mods = ServerRuntimeState.LoadedModsProvider?.Invoke().Count;
                 var mode = ServerRuntimeState.IsSmapiMode
-                    ? $"SMAPI(mods={ServerRuntimeState.LoadedModsProvider?.Invoke().Count ?? 0})"
-                    : "Vanilla";
-                Reply(
-                    $"Mode={mode} | Up={(int)uptime.TotalHours}h{uptime.Minutes:00}m | Y{Game1.year} {Game1.currentSeason} {Game1.dayOfMonth} {Game1.timeOfDay / 100:00}:{Game1.timeOfDay % 100:00} ({weather}) | Online={online}/{ServerRuntimeState.Config.MaxPlayers} | Cabins={cabins}/{maxCabins} | HouseLv={houseLv} | Backups={backups} | Whitelist={wl} | Bans={bans}");
+                    ? (mods.HasValue ? $"SMAPI / {mods.Value} Mod" : "SMAPI")
+                    : chat.T("原版", "vanilla");
+
+                chat.Send(new ChatBlock()
+                    .Line(chat.T("服务器状态", "Server status"))
+                    .Item(chat.T("模式", "mode"), mode)
+                    .Item(chat.T("在线", "online") + $" {online}/{ServerRuntimeState.Config.MaxPlayers}",
+                          chat.T("小屋", "cabins") + $" {cabins}/{maxCabins}",
+                          chat.T("主屋", "house") + $" Lv.{houseLv}")
+                    .Item(GameText.Date(chat.IsChinese), ChatText.Clock(Game1.timeOfDay), ChatText.Weather(weather, chat.IsChinese))
+                    .Item(chat.T("运行", "up") + " " + ChatText.Uptime(uptime, chat.IsChinese),
+                          chat.T("备份", "backups") + $" {backups}")
+                    .Item(chat.T("白名单", "whitelist") + " " + whitelist,
+                          chat.T("封禁", "banned") + $" {bans}"));
                 return;
             }
 
@@ -191,7 +214,7 @@ public static class CommandExecutor
                 ServerRuntimeState.ManualPaused = true;
                 Game1.netWorldState.Value.IsPaused = true;
                 ServerRuntimeState.MultiplayerInstance.globalChatInfoMessage("Paused");
-                Reply("World paused (manual).");
+                ServerRuntimeState.LogInfo("[CMD] 世界已暂停（手动）。");
                 return;
 
             case "resume":
@@ -202,36 +225,45 @@ public static class CommandExecutor
                     Game1.netWorldState.Value.IsPaused = false;
                 }
                 ServerRuntimeState.MultiplayerInstance.globalChatInfoMessage("Resumed");
-                Reply("World resumed.");
+                ServerRuntimeState.LogInfo("[CMD] 世界已恢复。");
                 return;
 
             case "settime":
                 if (!isAdmin) { Deny(); return; }
                 if (cmd.Args.Length < 1 || !CommandParser.TryParseTimeOfDay(cmd.Args[0], out var newTime))
                 {
-                    Reply("Usage: !settime <600..2600, step 10, HHMM>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("时间格式不对", "Invalid time"))
+                        .Item(chat.T("用法 !settime 600-2600，步进 10", "usage: !settime 600-2600, step 10"))
+                        .Item(chat.T("例 !settime 620 表示 06:20", "e.g. !settime 620 means 06:20")));
                     return;
                 }
                 Game1.timeOfDay = newTime;
                 Game1.gameTimeInterval = 0;
                 Game1.netWorldState.Value.UpdateFromGame1();
-                Reply($"Time set to {newTime / 100:00}:{newTime % 100:00}.");
+                chat.Send(new ChatBlock()
+                    .Line(chat.T($"时间已设为 {ChatText.Clock(newTime)}", $"Time set to {ChatText.Clock(newTime)}")));
                 return;
 
             case "sleep":
                 if (!isAdmin) { Deny(); return; }
-                TriggerSleep(Reply);
+                TriggerSleep(chat);
                 return;
 
             case "save":
                 if (!isAdmin) { Deny(); return; }
                 if (SaveHelper.SaveNowBlocking(out var saveErr))
                 {
-                    Reply($"World saved ({ServerRuntimeState.GetCurrentSaveFolderLabel()}).");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("世界已保存", "World saved"))
+                        .Item(chat.T("需要归档时可用 !backup", "use !backup to create an archive")));
                 }
                 else
                 {
-                    Reply($"Save failed: {saveErr}");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("保存失败", "Save failed"))
+                        .Item(chat.IsChinese ? saveErr : null)
+                        .Item(chat.T("详见服务器终端日志", "see the server console log")));
                 }
                 return;
 
@@ -240,17 +272,25 @@ public static class CommandExecutor
                 if (!isAdmin) { Deny(); return; }
                 if (!Game1.newDay && !Game1.showingEndOfNightStuff && !SaveHelper.SaveNowBlocking(out var preSaveErr))
                 {
-                    Reply($"Save before backup failed: {preSaveErr}");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("备份前保存失败", "Save before backup failed"))
+                        .Item(chat.IsChinese ? preSaveErr : null));
                     return;
                 }
                 var tag = $"manual_Y{Game1.year}_{Game1.currentSeason}_D{Game1.dayOfMonth}";
                 if (SaveHelper.TryCreateBackup(tag, out var backupRes, out var backupErr) && backupRes != null)
                 {
-                    Reply($"Backup created: {backupRes.Backup.FileName} ({backupRes.Backup.SizeBytes / 1024.0:F1} KB), kept={backupRes.TotalKept}.");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("备份完成", "Backup created"))
+                        .Item(ChatText.FileSize(backupRes.Backup.SizeBytes),
+                              chat.T($"保留 {backupRes.TotalKept} 份", $"kept {backupRes.TotalKept}"),
+                              backupRes.Backup.CreatedUtc.ToLocalTime().ToString("MM-dd HH:mm")));
                 }
                 else
                 {
-                    Reply($"Backup failed: {backupErr}");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("备份失败", "Backup failed"))
+                        .Item(chat.IsChinese ? backupErr : null));
                 }
                 return;
             }
@@ -261,13 +301,20 @@ public static class CommandExecutor
                 var list = BackupManager.ListBackups(
                     ServerRuntimeState.GetBackupsDirectory(),
                     ServerRuntimeState.GetCurrentSaveFolderLabel() + "_");
+                var block = new ChatBlock().Line(chat.T($"备份 {list.Count} 份", $"Backups ({list.Count})"));
                 if (list.Count == 0)
                 {
-                    Reply("Backups (0): none");
-                    return;
+                    block.Item(chat.T("暂无备份", "none yet"));
                 }
-                var top = list.Take(5).Select(b => $"{b.FileName} ({b.SizeBytes / 1024.0:F0}KB)");
-                Reply($"Backups ({list.Count}, latest {Math.Min(5, list.Count)}): {string.Join(", ", top)}");
+                foreach (var backup in list.Take(3))
+                {
+                    block.Item(backup.CreatedUtc.ToLocalTime().ToString("MM-dd HH:mm"), ChatText.FileSize(backup.SizeBytes));
+                }
+                if (list.Count > 3)
+                {
+                    block.Item(chat.T($"另有 {list.Count - 3} 份", $"{list.Count - 3} more"));
+                }
+                chat.Send(block);
                 return;
             }
 
@@ -277,21 +324,26 @@ public static class CommandExecutor
                 int count = 1;
                 if (cmd.Args.Length > 0 && (!int.TryParse(cmd.Args[0], out count) || count is < 1 or > 16))
                 {
-                    Reply("Usage: !buildcabin [1..16]");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !buildcabin 1-16", "usage: !buildcabin 1-16")));
                     return;
                 }
                 int built = BuildAdditionalCabins(count);
                 int total = SaveHelper.CountCabins();
-                Reply(built > 0
-                    ? $"Built {built} cabin(s). Total cabins: {total}/{maxCabins}."
-                    : $"No new cabins built (total: {total}/{maxCabins}, no free slot or max reached).");
+                chat.Send(new ChatBlock()
+                    .Line(built > 0
+                        ? chat.T($"已建成 {built} 间小屋", $"Built {built} cabin(s)")
+                        : chat.T("没有新建小屋", "No cabins built"))
+                    .Item(chat.T($"当前 {total}/{maxCabins}", $"cabins {total}/{maxCabins}"),
+                          built > 0 ? null : chat.T("已达上限或没有空位", "max reached or no free slot")));
                 return;
             }
 
             case "upgradehouse":
             {
                 if (!isAdmin) { Deny(); return; }
-                ExecuteUpgradeHouse(cmd.Args, Reply);
+                ExecuteUpgradeHouse(cmd.Args, chat);
                 return;
             }
 
@@ -299,11 +351,13 @@ public static class CommandExecutor
                 if (!isAdmin) { Deny(); return; }
                 if (cmd.Args.Length < 1 || !int.TryParse(cmd.Args[0], out var amount) || amount < 0)
                 {
-                    Reply("Usage: !money <amount>=0");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !money 金额（0 或正整数）", "usage: !money <amount>, 0 or more")));
                     return;
                 }
                 Game1.player.Money = amount;
-                Reply($"Money set to {amount}g.");
+                chat.Send(new ChatBlock().Line(chat.T($"金币已设为 {amount}g", $"Money set to {amount}g")));
                 return;
 
             case "kick":
@@ -311,22 +365,28 @@ public static class CommandExecutor
                 if (!isAdmin) { Deny(); return; }
                 if (cmd.Args.Length < 1)
                 {
-                    Reply("Usage: !kick <farmer_id|name>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !kick 玩家名或 ID", "usage: !kick <name|id>")));
                     return;
                 }
                 var target = FindOnlineTarget(cmd.Args[0]);
                 if (target == null)
                 {
-                    Reply($"Player '{cmd.Args[0]}' not found online.");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("找不到该在线玩家", "Player not found online"))
+                        .Item(cmd.Args[0]));
                     return;
                 }
                 if (sender != null && target.UniqueMultiplayerID == sender.UniqueMultiplayerID)
                 {
-                    Reply("Cannot kick yourself.");
+                    chat.Say("不能踢出自己", "Cannot kick yourself.");
                     return;
                 }
                 Game1.server?.kick(target.UniqueMultiplayerID);
-                Reply($"Kicked {target.Name} ({target.UniqueMultiplayerID}).");
+                chat.Send(new ChatBlock()
+                    .Line(chat.T($"已将 {target.Name} 踢出服务器", $"Kicked {target.Name}"))
+                    .Item("ID", target.UniqueMultiplayerID.ToString()));
                 return;
             }
 
@@ -335,24 +395,31 @@ public static class CommandExecutor
                 if (!isAdmin) { Deny(); return; }
                 if (cmd.Args.Length < 1)
                 {
-                    Reply("Usage: !ban <farmer_id|name>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !ban 玩家名或 ID", "usage: !ban <name|id>")));
                     return;
                 }
                 var target = FindOnlineTarget(cmd.Args[0]);
                 if (target == null)
                 {
-                    Reply($"Player '{cmd.Args[0]}' not found online.");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("找不到该在线玩家", "Player not found online"))
+                        .Item(cmd.Args[0]));
                     return;
                 }
                 if (sender != null && target.UniqueMultiplayerID == sender.UniqueMultiplayerID)
                 {
-                    Reply("Cannot ban yourself.");
+                    chat.Say("不能封禁自己", "Cannot ban yourself.");
                     return;
                 }
                 var bannedUser = Game1.server?.ban(target.UniqueMultiplayerID);
-                Reply(bannedUser != null
-                    ? $"Banned {target.Name} ({target.UniqueMultiplayerID}, user={bannedUser})."
-                    : $"Kicked {target.Name} (no external userId to ban).");
+                chat.Send(new ChatBlock()
+                    .Line(chat.T($"已封禁 {target.Name}", $"Banned {target.Name}"))
+                    .Item("ID", target.UniqueMultiplayerID.ToString(),
+                          bannedUser != null
+                              ? chat.T($"账号 {bannedUser}", $"user {bannedUser}")
+                              : chat.T("无外部账号，仅本次踢出", "no external userId, kicked only")));
                 return;
             }
 
@@ -361,44 +428,74 @@ public static class CommandExecutor
                 if (!isAdmin) { Deny(); return; }
                 if (Game1.bannedUsers == null || Game1.bannedUsers.Count == 0)
                 {
-                    Reply("Banned users (0): none");
+                    chat.Send(new ChatBlock().Line(chat.T("封禁名单为空", "No banned users")));
                     return;
                 }
-                var entries = Game1.bannedUsers.Select(kv => string.IsNullOrWhiteSpace(kv.Value) ? kv.Key : $"{kv.Value}({kv.Key})");
-                Reply($"Banned users ({Game1.bannedUsers.Count}): {string.Join(", ", entries)}");
+                var block = new ChatBlock().Line(chat.T($"封禁名单 {Game1.bannedUsers.Count} 人", $"Banned users ({Game1.bannedUsers.Count})"));
+                foreach (var entry in Game1.bannedUsers.Take(4))
+                {
+                    block.Item(string.IsNullOrWhiteSpace(entry.Value) ? entry.Key : entry.Value, entry.Key);
+                }
+                if (Game1.bannedUsers.Count > 4)
+                {
+                    block.Item(chat.T($"另有 {Game1.bannedUsers.Count - 4} 人", $"{Game1.bannedUsers.Count - 4} more"));
+                }
+                chat.Send(block);
                 return;
             }
 
             case "unban":
             {
                 if (!isAdmin) { Deny(); return; }
-                ExecuteUnban(cmd.Args, Reply);
+                ExecuteUnban(cmd.Args, chat);
                 return;
             }
 
             case "whitelist":
                 if (!isAdmin) { Deny(); return; }
-                ExecuteWhitelistSubcommand(cmd.Args, Reply);
+                ExecuteWhitelistSubcommand(cmd.Args, chat);
                 return;
 
             case "admin":
                 if (!isAdmin) { Deny(); return; }
-                ExecuteAdminSubcommand(cmd.Args, Reply);
+                ExecuteAdminSubcommand(cmd.Args, chat);
                 return;
 
             case "stop":
                 if (!isAdmin) { Deny(); return; }
-                Reply("Server shutting down (saving first)...");
+                chat.Send(new ChatBlock()
+                    .Line(chat.T("服务器即将关闭", "Server shutting down"))
+                    .Item(chat.T("正在保存世界，请稍候", "saving the world, please wait")));
                 ServerRuntimeState.ShutdownRequested = true;
                 return;
 
             default:
-                Reply($"Unknown command '!{cmd.Verb}'. Use !help for command list.");
+                chat.Send(new ChatBlock()
+                    .Line(chat.T($"未知指令 !{cmd.Verb}", $"Unknown command !{cmd.Verb}"))
+                    .Item(chat.T("输入 !help 查看全部指令", "type !help for the command list")));
                 return;
         }
     }
 
-    private static void ExecuteAdminSubcommand(string[] args, Action<string> reply)
+    /// <summary>构建 !help 区块（管理员额外展示管理指令）。</summary>
+    private static ChatBlock BuildHelp(bool chinese, bool isAdmin)
+    {
+        var block = new ChatBlock()
+            .Line(chinese ? "服务器指令" : "Server commands")
+            .Item(chinese ? "!who 在线 | !time 时间 | !status 状态" : "!who online | !time clock | !status status")
+            .Item(chinese ? "!mods 模组 | !whoami 我的信息 | !help 帮助" : "!mods mods | !whoami my info | !help help");
+        if (!isAdmin)
+        {
+            return block;
+        }
+        block.Line(chinese ? "管理员指令" : "Admin commands")
+            .Item("!pause !resume !settime !sleep !save")
+            .Item("!backup !backups !buildcabin !upgradehouse")
+            .Item("!kick !ban !unban !bans !whitelist !admin !stop");
+        return block;
+    }
+
+    private static void ExecuteAdminSubcommand(string[] args, ChatReply chat)
     {
         var sub = args.Length > 0 ? args[0].ToLowerInvariant() : "list";
         switch (sub)
@@ -407,67 +504,101 @@ public static class CommandExecutor
             {
                 var ids = ServerRuntimeState.Admins.GetAdminIds();
                 var names = ServerRuntimeState.Admins.GetAdminNames();
-                reply($"Admins IDs=[{string.Join(", ", ids)}] Names=[{string.Join(", ", names)}]");
+                var block = new ChatBlock().Line(chat.T(
+                    $"管理员 {ids.Count} 个 ID / {names.Count} 个名称",
+                    $"Admins: {ids.Count} ID(s) / {names.Count} name(s)"));
+                if (ids.Count == 0 && names.Count == 0)
+                {
+                    block.Item(chat.T("暂无管理员", "none"));
+                }
+                foreach (var id in ids.Take(4))
+                {
+                    block.Item("ID", id.ToString());
+                }
+                if (ids.Count > 4)
+                {
+                    block.Item(chat.T($"另有 {ids.Count - 4} 个 ID", $"{ids.Count - 4} more IDs"));
+                }
+                foreach (var name in names.Take(4))
+                {
+                    block.Item(chat.T("名称", "name"), name);
+                }
+                if (names.Count > 4)
+                {
+                    block.Item(chat.T($"另有 {names.Count - 4} 个名称", $"{names.Count - 4} more names"));
+                }
+                chat.Send(block);
                 return;
             }
             case "add":
                 if (args.Length < 2 || !long.TryParse(args[1], out var addId))
                 {
-                    reply("Usage: !admin add <farmer_id>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !admin add 玩家ID", "usage: !admin add <farmer_id>")));
                     return;
                 }
-                reply(ServerRuntimeState.Admins.AddId(addId)
-                    ? $"Added admin ID {addId}."
-                    : $"ID {addId} is already an admin.");
+                chat.Send(new ChatBlock().Line(ServerRuntimeState.Admins.AddId(addId)
+                    ? chat.T($"已添加管理员 ID {addId}", $"Added admin ID {addId}")
+                    : chat.T($"ID {addId} 已经是管理员", $"ID {addId} is already an admin")));
                 return;
             case "remove":
                 if (args.Length < 2 || !long.TryParse(args[1], out var remId))
                 {
-                    reply("Usage: !admin remove <farmer_id>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !admin remove 玩家ID", "usage: !admin remove <farmer_id>")));
                     return;
                 }
-                reply(ServerRuntimeState.Admins.RemoveId(remId)
-                    ? $"Removed admin ID {remId}."
-                    : $"ID {remId} was not an admin.");
+                chat.Send(new ChatBlock().Line(ServerRuntimeState.Admins.RemoveId(remId)
+                    ? chat.T($"已移除管理员 ID {remId}", $"Removed admin ID {remId}")
+                    : chat.T($"ID {remId} 不在管理员列表", $"ID {remId} was not an admin")));
                 return;
             case "addname":
                 if (args.Length < 2)
                 {
-                    reply("Usage: !admin addname <farmer_name>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !admin addname 玩家名", "usage: !admin addname <farmer_name>")));
                     return;
                 }
                 var addName = string.Join(' ', args.Skip(1));
-                reply(ServerRuntimeState.Admins.AddName(addName)
-                    ? $"Added admin name '{addName}'."
-                    : $"Name '{addName}' is already in admin list.");
+                chat.Send(new ChatBlock().Line(ServerRuntimeState.Admins.AddName(addName)
+                    ? chat.T($"已添加管理员名称 {addName}", $"Added admin name {addName}")
+                    : chat.T($"名称 {addName} 已在管理员列表", $"Name {addName} is already in admin list")));
                 return;
             case "removename":
                 if (args.Length < 2)
                 {
-                    reply("Usage: !admin removename <farmer_name>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !admin removename 玩家名", "usage: !admin removename <farmer_name>")));
                     return;
                 }
                 var remName = string.Join(' ', args.Skip(1));
-                reply(ServerRuntimeState.Admins.RemoveName(remName)
-                    ? $"Removed admin name '{remName}'."
-                    : $"Name '{remName}' was not in admin list.");
+                chat.Send(new ChatBlock().Line(ServerRuntimeState.Admins.RemoveName(remName)
+                    ? chat.T($"已移除管理员名称 {remName}", $"Removed admin name {remName}")
+                    : chat.T($"名称 {remName} 不在管理员列表", $"Name {remName} was not in admin list")));
                 return;
             default:
-                reply("Usage: !admin <list|add <id>|remove <id>|addname <name>|removename <name>>");
+                chat.Send(new ChatBlock()
+                    .Line(chat.T("用法 !admin <list|add|remove|addname|removename>", "usage: !admin <list|add|remove|addname|removename>")));
                 return;
         }
     }
 
-    private static void ExecuteUnban(string[] args, Action<string> reply)
+    private static void ExecuteUnban(string[] args, ChatReply chat)
     {
         if (args.Length < 1)
         {
-            reply("Usage: !unban <userId|name|all>");
+            chat.Send(new ChatBlock()
+                .Line(chat.T("参数不对", "Invalid arguments"))
+                .Item(chat.T("用法 !unban 账号/名称/all", "usage: !unban <userId|name|all>")));
             return;
         }
         if (Game1.bannedUsers == null || Game1.bannedUsers.Count == 0)
         {
-            reply("No users are currently banned.");
+            chat.Send(new ChatBlock().Line(chat.T("封禁名单为空", "No users are currently banned")));
             return;
         }
         var target = string.Join(' ', args).Trim();
@@ -475,12 +606,12 @@ public static class CommandExecutor
         {
             int count = Game1.bannedUsers.Count;
             Game1.bannedUsers.Clear();
-            reply($"Cleared all {count} banned user(s).");
+            chat.Send(new ChatBlock().Line(chat.T($"已清空封禁名单（{count} 人）", $"Cleared all {count} banned user(s)")));
             return;
         }
         if (Game1.bannedUsers.Remove(target))
         {
-            reply($"Unbanned userId '{target}'.");
+            chat.Send(new ChatBlock().Line(chat.T($"已解除封禁 {target}", $"Unbanned {target}")));
             return;
         }
         var matchedKeys = Game1.bannedUsers
@@ -490,17 +621,19 @@ public static class CommandExecutor
             .ToList();
         if (matchedKeys.Count == 0)
         {
-            reply($"No banned user matched '{target}'. Use !bans to inspect.");
+            chat.Send(new ChatBlock()
+                .Line(chat.T($"没有匹配 {target} 的封禁记录", $"No banned user matched {target}"))
+                .Item(chat.T("用 !bans 查看名单", "use !bans to inspect")));
             return;
         }
         foreach (var key in matchedKeys)
         {
             Game1.bannedUsers.Remove(key);
         }
-        reply($"Unbanned {matchedKeys.Count} entry(ies): {string.Join(", ", matchedKeys)}.");
+        chat.Send(new ChatBlock().Line(chat.T($"已解除封禁 {matchedKeys.Count} 条", $"Unbanned {matchedKeys.Count} entry(ies)")));
     }
 
-    private static void ExecuteWhitelistSubcommand(string[] args, Action<string> reply)
+    private static void ExecuteWhitelistSubcommand(string[] args, ChatReply chat)
     {
         var sub = args.Length > 0 ? args[0].ToLowerInvariant() : "status";
         var wl = ServerRuntimeState.Whitelist;
@@ -508,82 +641,130 @@ public static class CommandExecutor
         {
             case "status":
             case "list":
-                reply($"Whitelist={(wl.Enabled ? "ON" : "OFF")} IDs=[{string.Join(", ", wl.GetAllowedIds())}] Names=[{string.Join(", ", wl.GetAllowedNames())}] (admins always allowed)");
+            {
+                var ids = wl.GetAllowedIds();
+                var names = wl.GetAllowedNames();
+                var block = new ChatBlock().Line(wl.Enabled
+                    ? chat.T("白名单 已开启", "Whitelist: ON")
+                    : chat.T("白名单 已关闭", "Whitelist: OFF"));
+                block.Item(chat.T($"{ids.Count} 个 ID", $"{ids.Count} ID(s)"),
+                           chat.T($"{names.Count} 个名称", $"{names.Count} name(s)"),
+                           chat.T("管理员始终可进", "admins always allowed"));
+                foreach (var id in ids.Take(4))
+                {
+                    block.Item("ID", id.ToString());
+                }
+                if (ids.Count > 4)
+                {
+                    block.Item(chat.T($"另有 {ids.Count - 4} 个 ID", $"{ids.Count - 4} more IDs"));
+                }
+                foreach (var name in names.Take(4))
+                {
+                    block.Item(chat.T("名称", "name"), name);
+                }
+                if (names.Count > 4)
+                {
+                    block.Item(chat.T($"另有 {names.Count - 4} 个名称", $"{names.Count - 4} more names"));
+                }
+                chat.Send(block);
                 return;
+            }
             case "on":
             case "enable":
                 wl.SetEnabled(true);
-                reply("Whitelist enabled (only admins and whitelisted players can join).");
+                chat.Send(new ChatBlock().Line(chat.T("白名单已开启", "Whitelist enabled"))
+                    .Item(chat.T("仅管理员与白名单玩家可进服", "only admins and whitelisted players can join")));
                 return;
             case "off":
             case "disable":
                 wl.SetEnabled(false);
-                reply("Whitelist disabled (server open to all non-banned players).");
+                chat.Send(new ChatBlock().Line(chat.T("白名单已关闭", "Whitelist disabled"))
+                    .Item(chat.T("除封禁名单外的玩家都可进服", "any non-banned player can join")));
                 return;
             case "add":
                 if (args.Length < 2 || !long.TryParse(args[1], out var addId))
                 {
-                    reply("Usage: !whitelist add <farmer_id>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !whitelist add 玩家ID", "usage: !whitelist add <farmer_id>")));
                     return;
                 }
-                reply(wl.AddId(addId) ? $"Added ID {addId} to whitelist." : $"ID {addId} is already whitelisted.");
+                chat.Send(new ChatBlock().Line(wl.AddId(addId)
+                    ? chat.T($"已把 ID {addId} 加入白名单", $"Added ID {addId} to whitelist")
+                    : chat.T($"ID {addId} 已在白名单", $"ID {addId} is already whitelisted")));
                 return;
             case "remove":
                 if (args.Length < 2 || !long.TryParse(args[1], out var remId))
                 {
-                    reply("Usage: !whitelist remove <farmer_id>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !whitelist remove 玩家ID", "usage: !whitelist remove <farmer_id>")));
                     return;
                 }
-                reply(wl.RemoveId(remId) ? $"Removed ID {remId} from whitelist." : $"ID {remId} was not whitelisted.");
+                chat.Send(new ChatBlock().Line(wl.RemoveId(remId)
+                    ? chat.T($"已从白名单移除 ID {remId}", $"Removed ID {remId} from whitelist")
+                    : chat.T($"ID {remId} 不在白名单", $"ID {remId} was not whitelisted")));
                 return;
             case "addname":
                 if (args.Length < 2)
                 {
-                    reply("Usage: !whitelist addname <farmer_name>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !whitelist addname 玩家名", "usage: !whitelist addname <farmer_name>")));
                     return;
                 }
                 var addName = string.Join(' ', args.Skip(1));
-                reply(wl.AddName(addName) ? $"Added name '{addName}' to whitelist." : $"Name '{addName}' is already whitelisted.");
+                chat.Send(new ChatBlock().Line(wl.AddName(addName)
+                    ? chat.T($"已把名称 {addName} 加入白名单", $"Added name {addName} to whitelist")
+                    : chat.T($"名称 {addName} 已在白名单", $"Name {addName} is already whitelisted")));
                 return;
             case "removename":
                 if (args.Length < 2)
                 {
-                    reply("Usage: !whitelist removename <farmer_name>");
+                    chat.Send(new ChatBlock()
+                        .Line(chat.T("参数不对", "Invalid arguments"))
+                        .Item(chat.T("用法 !whitelist removename 玩家名", "usage: !whitelist removename <farmer_name>")));
                     return;
                 }
                 var remName = string.Join(' ', args.Skip(1));
-                reply(wl.RemoveName(remName) ? $"Removed name '{remName}' from whitelist." : $"Name '{remName}' was not whitelisted.");
+                chat.Send(new ChatBlock().Line(wl.RemoveName(remName)
+                    ? chat.T($"已从白名单移除名称 {remName}", $"Removed name {remName} from whitelist")
+                    : chat.T($"名称 {remName} 不在白名单", $"Name {remName} was not whitelisted")));
                 return;
             default:
-                reply("Usage: !whitelist <status|on|off|list|add <id>|remove <id>|addname <name>|removename <name>>");
+                chat.Send(new ChatBlock()
+                    .Line(chat.T("用法 !whitelist <status|on|off|add|remove|addname|removename>", "usage: !whitelist <status|on|off|add|remove|addname|removename>")));
                 return;
         }
     }
 
-    private static void ExecuteUpgradeHouse(string[] args, Action<string> reply)
+    private static void ExecuteUpgradeHouse(string[] args, ChatReply chat)
     {
         var host = Game1.MasterPlayer;
         var home = host != null ? Utility.getHomeOfFarmer(host) : null;
         if (host == null || home == null)
         {
-            reply("Host FarmHouse is not ready.");
+            chat.Say("主农舍尚未就绪", "Host FarmHouse is not ready.");
             return;
         }
         int current = host.HouseUpgradeLevel;
         int target = current + 1;
         if (args.Length > 0 && (!int.TryParse(args[0], out target) || target is < 1 or > 3))
         {
-            reply("Usage: !upgradehouse [1..3] (1=Kitchen, 2=Nursery, 3=Cellar)");
+            chat.Send(new ChatBlock()
+                .Line(chat.T("参数不对", "Invalid arguments"))
+                .Item(chat.T("用法 !upgradehouse 1-3", "usage: !upgradehouse 1-3"))
+                .Item(chat.T("1 厨房 | 2 婴儿房 | 3 地窖", "1 kitchen | 2 nursery | 3 cellar")));
             return;
         }
         if (target <= current)
         {
-            reply($"Main FarmHouse is already level {current} (max 3).");
+            chat.Send(new ChatBlock().Line(chat.T($"主屋已是 Lv.{current}（最高 3）", $"Main FarmHouse is already level {current} (max 3)")));
             return;
         }
         if (target > 3)
         {
-            reply("Main FarmHouse is already at max level 3 (Cellar unlocked).");
+            chat.Send(new ChatBlock().Line(chat.T("主屋已是最高等级 Lv.3（地窖已解锁）", "Main FarmHouse is already at max level 3 (Cellar unlocked)")));
             return;
         }
         try
@@ -600,22 +781,33 @@ public static class CommandExecutor
                 }
             }
             Game1.stats.checkForBuildingUpgradeAchievements();
+            var unlock = target switch
+            {
+                1 => chat.T("厨房", "kitchen"),
+                2 => chat.T("婴儿房", "nursery"),
+                _ => chat.T("地窖", "cellar")
+            };
             ServerRuntimeState.LogInfo($"[HOUSE] 主农舍已升级: Lv.{current} -> Lv.{target}");
-            BroadcastChat($"Main FarmHouse upgraded to level {target}!");
-            reply($"Upgraded main FarmHouse from level {current} to level {target}.");
+            BroadcastChat($"主屋已升级至 Lv.{target}，解锁{unlock}！", $"Main FarmHouse upgraded to level {target} ({unlock} unlocked)!");
+            chat.Send(new ChatBlock()
+                .Line(chat.T($"主屋已升级至 Lv.{target}", $"Main FarmHouse upgraded to level {target}"))
+                .Item(chat.T("解锁", "unlocked"), unlock));
         }
         catch (Exception ex)
         {
             ServerRuntimeState.LogError($"[HOUSE] 升级主农舍失败: {ex}");
-            reply($"Failed to upgrade FarmHouse: {ex.Message}");
+            chat.Send(new ChatBlock()
+                .Line(chat.T("升级失败", "Upgrade failed"))
+                .Item(chat.IsChinese ? ex.Message : null)
+                .Item(chat.T("详见服务器终端日志", "see the server console log")));
         }
     }
 
-    private static void TriggerSleep(Action<string> reply)
+    private static void TriggerSleep(ChatReply chat)
     {
         if (Game1.newDay)
         {
-            reply("Already transitioning to the next day.");
+            chat.Say("已经在进入下一天了", "Already transitioning to the next day.");
             return;
         }
 
@@ -628,7 +820,7 @@ public static class CommandExecutor
         {
             if (EnsureHostReadyForSleep())
             {
-                reply("Host joined sleep check — advancing to next day...");
+                chat.Say("主机已加入睡觉检查，正在进入下一天…", "Host joined sleep check - advancing to next day...");
                 return;
             }
         }
@@ -689,10 +881,12 @@ public static class CommandExecutor
         }
 
         EnsureHostReadyForSleep();
-        BroadcastChat("Admin triggered sleep — warping everyone back to their cabins for the night...");
-        reply(warpedCount > 0
-            ? $"Warped {warpedCount} player(s) to their cabins and started overnight sleep."
-            : "Triggered overnight sleep.");
+        BroadcastChat(
+            "管理员触发集体睡觉，正在送大家回小屋…",
+            "Admin triggered sleep - warping everyone back to their cabins for the night...");
+        chat.Send(new ChatBlock().Line(warpedCount > 0
+            ? chat.T($"已送 {warpedCount} 人回小屋并开始过夜", $"Warped {warpedCount} player(s) to their cabins and started overnight sleep")
+            : chat.T("已触发过夜", "Triggered overnight sleep")));
     }
 
     /// <summary>让虚拟主机在 sleep 就绪检查中立即就绪，防止玩家晕倒或上床后卡在“正在等待其他玩家”。</summary>
@@ -946,19 +1140,19 @@ public static class CommandExecutor
             string.Equals(f.Name, key, StringComparison.OrdinalIgnoreCase));
     }
 
-    /// <summary>向指定玩家发送私聊消息（msg 10）。</summary>
-    public static void SendPrivateReply(long targetFarmerId, string message)
+    /// <summary>向指定玩家发送私聊消息（msg 10）；language 决定客户端字体，中文客户端必须传 zh。</summary>
+    public static void SendPrivateReply(long targetFarmerId, string message, LocalizedContentManager.LanguageCode? language = null)
     {
         Game1.server?.sendMessage(
             targetFarmerId,
             10,
             Game1.player,
             targetFarmerId,
-            LocalizedContentManager.CurrentLanguageCode,
+            language ?? ServerRuntimeState.GetPlayerLanguage(targetFarmerId),
             message);
     }
 
-    /// <summary>向所有在线真人玩家广播普通聊天提示（msg 10）。</summary>
+    /// <summary>向所有在线真人玩家广播聊天提示（msg 10），按各自客户端语言渲染字体。</summary>
     public static void BroadcastChat(string message)
     {
         foreach (var farmer in GetRealOnlineFarmers())
@@ -968,8 +1162,24 @@ public static class CommandExecutor
                 10,
                 Game1.player,
                 Multiplayer.AllPlayers,
-                LocalizedContentManager.CurrentLanguageCode,
+                ServerRuntimeState.GetPlayerLanguage(farmer.UniqueMultiplayerID),
                 message);
+        }
+    }
+
+    /// <summary>按收件人语言广播中英双语提示。</summary>
+    public static void BroadcastChat(string chinese, string english)
+    {
+        foreach (var farmer in GetRealOnlineFarmers())
+        {
+            var language = ServerRuntimeState.GetPlayerLanguage(farmer.UniqueMultiplayerID);
+            Game1.server?.sendMessage(
+                farmer.UniqueMultiplayerID,
+                10,
+                Game1.player,
+                Multiplayer.AllPlayers,
+                language,
+                language == LocalizedContentManager.LanguageCode.zh ? chinese : english);
         }
     }
 }

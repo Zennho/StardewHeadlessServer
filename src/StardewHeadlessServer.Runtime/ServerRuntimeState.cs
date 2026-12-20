@@ -49,6 +49,28 @@ public static class ServerRuntimeState
     /// <summary>当前已知在线真人玩家集合（用于打印上下线日志）。</summary>
     public static HashSet<long> KnownOnlineFarmers { get; } = new();
 
+    /// <summary>玩家客户端语言缓存（来自其聊天消息的 LanguageCode，用于聊天回复的字体与文案）。</summary>
+    private static readonly ConcurrentDictionary<long, LocalizedContentManager.LanguageCode> PlayerLanguages = new();
+
+    /// <summary>记录玩家客户端语言，供后续聊天回复使用。</summary>
+    public static void RememberPlayerLanguage(long farmerId, LocalizedContentManager.LanguageCode language)
+    {
+        if (farmerId != 0)
+        {
+            PlayerLanguages[farmerId] = language;
+        }
+    }
+
+    /// <summary>读取玩家客户端语言；未知时回退到服务端当前语言。</summary>
+    public static LocalizedContentManager.LanguageCode GetPlayerLanguage(long farmerId)
+    {
+        if (farmerId != 0 && PlayerLanguages.TryGetValue(farmerId, out var language))
+        {
+            return language;
+        }
+        return LocalizedContentManager.CurrentLanguageCode;
+    }
+
     /// <summary>优雅停服退出前执行的宿主清理回调（如关闭内置托管 Xvfb）。</summary>
     public static Action? CleanupOnExit { get; set; }
 
