@@ -44,6 +44,12 @@
     "allowMenus": [],
     "extraSmapiArgs": []
   },
+  "logging": {
+    "enabled": true,
+    "dir": "",
+    "maxFileSizeMb": 20,
+    "maxFiles": 30
+  },
   "graphicsBackend": "auto",
   "verbose": false
 }

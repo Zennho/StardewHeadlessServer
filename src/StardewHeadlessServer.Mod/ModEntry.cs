@@ -33,6 +33,24 @@ public sealed class ModEntry : StardewModdingAPI.Mod
         ServerRuntimeState.Config = cfg;
         ServerRuntimeState.IsSmapiMode = true;
         ServerRuntimeState.ShutdownSignalPath = Environment.GetEnvironmentVariable("STARDEW_HEADLESS_SHUTDOWN_SIGNAL");
+        if (cfg.Logging.Enabled)
+        {
+            try
+            {
+                var fileLogger = new FileLogWriter(
+                    cfg.ResolveLogDirectory(),
+                    "smapi",
+                    cfg.Logging.MaxFileSizeMb,
+                    cfg.Logging.MaxFiles);
+                ServerRuntimeState.FileLogger = fileLogger;
+                ServerRuntimeState.CleanupOnExit = () => fileLogger.Dispose();
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => fileLogger.Dispose();
+            }
+            catch (Exception ex)
+            {
+                Monitor.Log($"初始化 SMAPI 文件日志失败（将仅输出到 SMAPI 日志）: {ex.Message}", LogLevel.Warn);
+            }
+        }
         ServerRuntimeState.ExternalLogger = (level, message) => Monitor.Log(message, MapLogLevel(level));
         ServerRuntimeState.LoadedModsProvider = () => BuildLoadedModsList(helper.ModRegistry);
 
@@ -61,7 +79,7 @@ public sealed class ModEntry : StardewModdingAPI.Mod
         helper.Events.GameLoop.DayStarted += OnDayStarted;
 
         ServerRuntimeState.LogInfo(
-            $"StardewHeadlessServer 桥接 Mod 已就绪 (SaveDir={Path.GetFullPath(cfg.SaveDir)}, SkipDraw={cfg.Mods.SkipDraw}, Port={cfg.Port})。");
+            $"StardewHeadlessServer 桥接 Mod 已就绪 (SaveDir={Path.GetFullPath(cfg.SaveDir)}, LogDir={ServerRuntimeState.FileLogger?.LogDirectory ?? "disabled"}, SkipDraw={cfg.Mods.SkipDraw}, Port={cfg.Port})。");
     }
 
     private static ServerConfig LoadEffectiveConfig()

@@ -28,6 +28,9 @@ public static class ServerRuntimeState
     /// <summary>外部日志输出转发回调（SMAPI 模式下转发至 IMonitor.Log）。</summary>
     public static Action<string, string>? ExternalLogger { get; set; }
 
+    /// <summary>滚动文件日志写入器（原版模式写入 server-*.log，SMAPI 子进程写入 smapi-*.log）。</summary>
+    public static FileLogWriter? FileLogger { get; set; }
+
     /// <summary>提供当前已加载 Mod 列表摘要的回调（SMAPI 模式下读取 ModRegistry）。</summary>
     public static Func<IReadOnlyList<string>>? LoadedModsProvider { get; set; }
 
@@ -135,12 +138,16 @@ public static class ServerRuntimeState
     public static string GetBackupsDirectory() =>
         Path.Combine(Path.GetFullPath(Config.SaveDir), "backups");
 
+    /// <summary>返回当前生效的日志文件目录绝对路径。</summary>
+    public static string GetLogsDirectory() => Config.ResolveLogDirectory();
+
     /// <summary>返回当前模式下允许的最大联机小屋数量。</summary>
     public static int GetMaxCabinsLimit() => IsSmapiMode ? 64 : 7;
 
-    /// <summary>打印带时间戳的日志行（或转发至外部日志回调）。</summary>
+    /// <summary>打印带时间戳的日志行（并同步写入持久化文件日志）。</summary>
     public static void Log(string level, string message)
     {
+        FileLogger?.Write(level, message);
         var external = ExternalLogger;
         if (external != null)
         {

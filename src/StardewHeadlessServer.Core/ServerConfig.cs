@@ -105,6 +105,19 @@ public sealed class ServerConfig
     /// <summary>SMAPI 与 Mod 托管运行配置。</summary>
     public ModsConfig Mods { get; } = new();
 
+    /// <summary>文件日志持久化配置。</summary>
+    public LoggingConfig Logging { get; } = new();
+
+    /// <summary>解析最终生效的日志文件目录绝对路径（留空时默认为 &lt;saveDir&gt;/logs）。</summary>
+    public string ResolveLogDirectory()
+    {
+        if (string.IsNullOrWhiteSpace(Logging.Dir))
+        {
+            return Path.Combine(Path.GetFullPath(SaveDir), "logs");
+        }
+        return Path.GetFullPath(Logging.Dir);
+    }
+
     /// <summary>是否仅安装/校验 SMAPI 后退出（--install-smapi）。</summary>
     public bool InstallSmapiOnly { get; set; }
 
@@ -135,8 +148,17 @@ public sealed class ServerConfig
         public WhitelistSectionDto? Whitelist { get; set; } = new();
         public SteamCmdSectionDto? SteamCmd { get; set; } = new();
         public ModsSectionDto? Mods { get; set; } = new();
+        public LoggingSectionDto? Logging { get; set; } = new();
         public string? GraphicsBackend { get; set; } = "auto";
         public bool? Verbose { get; set; } = false;
+    }
+
+    private sealed class LoggingSectionDto
+    {
+        public bool? Enabled { get; set; } = true;
+        public string? Dir { get; set; } = "";
+        public int? MaxFileSizeMb { get; set; } = 20;
+        public int? MaxFiles { get; set; } = 30;
     }
 
     private sealed class ModsSectionDto
@@ -299,6 +321,10 @@ public sealed class ServerConfig
         {
             cfg.Mods.SmapiZipPath = Path.GetFullPath(Path.Combine(configDir, cfg.Mods.SmapiZipPath));
         }
+        if (!string.IsNullOrWhiteSpace(cfg.Logging.Dir) && !Path.IsPathRooted(cfg.Logging.Dir))
+        {
+            cfg.Logging.Dir = Path.GetFullPath(Path.Combine(configDir, cfg.Logging.Dir));
+        }
 
         // gameDir 解析顺序：CLI/JSON 显式配置 > steamCmd.installDir（若已就绪）> STARDEW_GAME_DIR > 自动探测
         if (string.IsNullOrWhiteSpace(cfg.GameDir))
@@ -358,6 +384,7 @@ public sealed class ServerConfig
             Whitelist = new WhitelistSectionDto { Enabled = null },
             SteamCmd = new SteamCmdSectionDto(),
             Mods = new ModsSectionDto(),
+            Logging = new LoggingSectionDto(),
             GraphicsBackend = "auto",
             Verbose = false
         };
@@ -494,6 +521,14 @@ public sealed class ServerConfig
             throw new ArgumentException($"配置项 steamCmd.appId 必须为正整数（当前: {SteamCmd.AppId}）。");
         }
         _ = SteamCmdInstaller.ResolvePlatformType(SteamCmd.Platform);
+        if (Logging.MaxFileSizeMb is < 0 or > 1024)
+        {
+            throw new ArgumentException($"配置项 logging.maxFileSizeMb 必须为 0..=1024 的整数（当前: {Logging.MaxFileSizeMb}）。");
+        }
+        if (Logging.MaxFiles is < 0 or > 365)
+        {
+            throw new ArgumentException($"配置项 logging.maxFiles 必须为 0..=365 的整数（当前: {Logging.MaxFiles}）。");
+        }
         GraphicsBackend = LinuxDisplayHelper.NormalizeGraphicsBackend(GraphicsBackend);
     }
 
@@ -558,6 +593,13 @@ public sealed class ServerConfig
                 InstallConsoleCommandsMod = Mods.InstallConsoleCommandsMod,
                 AllowMenus = new List<string>(Mods.AllowMenus),
                 ExtraSmapiArgs = new List<string>(Mods.ExtraSmapiArgs)
+            },
+            Logging = new LoggingSectionDto
+            {
+                Enabled = Logging.Enabled,
+                Dir = Logging.Dir,
+                MaxFileSizeMb = Logging.MaxFileSizeMb,
+                MaxFiles = Logging.MaxFiles
             },
             GraphicsBackend = GraphicsBackend,
             Verbose = Verbose
@@ -643,6 +685,37 @@ public sealed class ServerConfig
         {
             cfg.GraphicsBackend = graphicsBackend.Trim();
         }
+
+        // 文件日志环境变量覆盖
+        var logToFile = Environment.GetEnvironmentVariable("LOG_TO_FILE");
+        if (!string.IsNullOrWhiteSpace(logToFile))
+        {
+            cfg.Logging.Enabled = ParseBoolEnv("LOG_TO_FILE", logToFile);
+        }
+        var logDir = Environment.GetEnvironmentVariable("LOG_DIR");
+        if (!string.IsNullOrWhiteSpace(logDir))
+        {
+            cfg.Logging.Dir = logDir.Trim();
+        }
+        var logMaxSizeMb = Environment.GetEnvironmentVariable("LOG_MAX_SIZE_MB");
+        if (!string.IsNullOrWhiteSpace(logMaxSizeMb))
+        {
+            cfg.Logging.MaxFileSizeMb = ParseNonNegativeIntEnv("LOG_MAX_SIZE_MB", logMaxSizeMb);
+        }
+        var logMaxFiles = Environment.GetEnvironmentVariable("LOG_MAX_FILES");
+        if (!string.IsNullOrWhiteSpace(logMaxFiles))
+        {
+            cfg.Logging.MaxFiles = ParseNonNegativeIntEnv("LOG_MAX_FILES", logMaxFiles);
+        }
+    }
+
+    private static int ParseNonNegativeIntEnv(string name, string raw)
+    {
+        if (!int.TryParse(raw.Trim(), out var value) || value < 0)
+        {
+            throw new ArgumentException($"环境变量 {name} 的整数值无效: '{raw}'（必须为非负整数）。");
+        }
+        return value;
     }
 
     private static bool ParseBoolEnv(string name, string raw)
@@ -772,6 +845,14 @@ public sealed class ServerConfig
                 }
             }
         }
+
+        if (dto.Logging != null)
+        {
+            if (dto.Logging.Enabled.HasValue) cfg.Logging.Enabled = dto.Logging.Enabled.Value;
+            if (dto.Logging.Dir != null) cfg.Logging.Dir = dto.Logging.Dir.Trim();
+            if (dto.Logging.MaxFileSizeMb.HasValue) cfg.Logging.MaxFileSizeMb = dto.Logging.MaxFileSizeMb.Value;
+            if (dto.Logging.MaxFiles.HasValue) cfg.Logging.MaxFiles = dto.Logging.MaxFiles.Value;
+        }
     }
 
     private static bool OptionTakesValue(string option) => option switch
@@ -796,7 +877,8 @@ public sealed class ServerConfig
             or "--smapi-version"
             or "--smapi-zip"
             or "--mod-farm"
-            or "--graphics-backend" => true,
+            or "--graphics-backend"
+            or "--log-dir" => true,
         _ => false
     };
 
@@ -952,6 +1034,12 @@ public sealed class ServerConfig
                     break;
                 case "--graphics-backend":
                     cfg.GraphicsBackend = RequireValue(args, ref i, arg).Trim();
+                    break;
+                case "--log-dir":
+                    cfg.Logging.Dir = RequireValue(args, ref i, arg).Trim();
+                    break;
+                case "--no-log-file":
+                    cfg.Logging.Enabled = false;
                     break;
                 case "--verbose":
                     cfg.Verbose = true;
@@ -1115,10 +1203,16 @@ public sealed class ServerConfig
           --max-backups <0..365> 覆盖每日自动存档备份保留份数（0 关闭）
           --max-players <2..16|64> 覆盖最大玩家数（SMAPI 模式可放宽至 64）
           --graphics-backend <m> 覆盖图形后端（auto/nullgl/offscreen/xvfb/native；Linux 下 auto=nullgl）
+          --log-dir <dir>        覆盖日志文件目录（默认 <saveDir>/logs）
+          --no-log-file          禁用日志文件持久化，仅输出到终端
           --verbose              输出详细调试日志
 
         常用环境变量（适合 Docker / CI 部署）:
           GRAPHICS_BACKEND                图形后端（auto/nullgl/offscreen/xvfb/native）
+          LOG_TO_FILE=true|false          启用或关闭日志文件持久化（默认 true）
+          LOG_DIR                         日志文件目录（默认 <saveDir>/logs）
+          LOG_MAX_SIZE_MB                 单个日志文件最大 MB（默认 20，0 仅按天滚动）
+          LOG_MAX_FILES                   保留历史日志文件上限（默认 30，0 不自动清理）
           MODS_ENABLED=true|false         启用或关闭 SMAPI 托管模式
           MODS_DIR                        第三方 Mod 目录（默认 ./mods）
           SMAPI_AUTO_INSTALL=true|false   缺失 SMAPI 时是否自动下载安装

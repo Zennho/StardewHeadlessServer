@@ -203,6 +203,12 @@ docker compose stop
     "allowMenus": [],
     "extraSmapiArgs": []
   },
+  "logging": {
+    "enabled": true,
+    "dir": "",
+    "maxFileSizeMb": 20,
+    "maxFiles": 30
+  },
   "graphicsBackend": "auto",
   "verbose": false
 }
@@ -244,8 +250,14 @@ docker compose stop
 | `mods.installConsoleCommandsMod` | `true` | 安装 SMAPI 时是否自动补充 `ConsoleCommands` Mod 至 `modsDir` |
 | `mods.allowMenus` | `[]` | 允许在虚拟主机上保留、不被自动关闭的 Mod 菜单类型名 |
 | `mods.extraSmapiArgs` | `[]` | 透传给 `StardewModdingAPI` 的额外命令行参数 |
+| `logging.enabled` | `true` | 是否启用持久化滚动文件日志（UTF-8 无 BOM，实时刷盘） |
+| `logging.dir` | `""`（默认 `<saveDir>/logs`） | 日志文件目录（相对路径基于配置文件所在目录解析）；支持 `LOG_DIR` 与 `--log-dir` |
+| `logging.maxFileSizeMb` | `20` | 单个日志文件最大体积（MB，`0..1024`，`0` 表示仅按天滚动）；支持 `LOG_MAX_SIZE_MB` |
+| `logging.maxFiles` | `30` | 保留的历史日志文件上限（`0..365`，`0` 表示不自动清理）；支持 `LOG_MAX_FILES` |
 | `graphicsBackend` | `"auto"` | 图形后端：`auto`（Linux 默认 `nullgl`，macOS/Windows 默认 `native`）、`nullgl`（纯 C# 内存 OpenGL，零图形库依赖）、`offscreen`、`xvfb`、`native`；支持 `GRAPHICS_BACKEND` 与 `--graphics-backend` |
 | `verbose` | `false` | 是否输出详细调试日志 |
+
+> **日志持久化说明**：默认将日志写入 `<saveDir>/logs/`。原版模式及 SMAPI 父进程编排器写入 `server-yyyyMMdd.log`，SMAPI 子进程桥接 Mod 写入 `smapi-yyyyMMdd.log`（前缀隔离，避免跨进程写入冲突）。支持按天滚动、超体积自动分卷（`.1.log`、`.2.log`...）、同日重启续写与按份数自动清理旧日志；也可通过 `LOG_TO_FILE=false` 或 `--no-log-file` 关闭。
 
 > 仍保留可选 CLI 覆盖参数（如 `--port`、`--game-dir`、`--save-dir`、`--admin`、`--admin-name`、`--whitelist`、`--verbose` 等），优先级高于 `server.json`，便于临时调试；运行 `./stardew-headless --help` 查看完整清单。
 

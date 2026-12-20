@@ -20,7 +20,7 @@ internal static class GameAssemblyPatcher
     /// <summary>
     /// 从游戏目录读取 Stardew Valley.dll，在内存中织入 11 个无头钩子并加载到当前 AssemblyLoadContext。
     /// </summary>
-    internal static Assembly LoadPatchedStardewAssembly(string gameDir)
+    internal static Assembly LoadPatchedStardewAssembly(string gameDir, Action<string>? logInfo = null)
     {
         lock (SyncRoot)
         {
@@ -55,7 +55,15 @@ internal static class GameAssemblyPatcher
             output.Position = 0;
 
             _cachedPatchedAssembly = AssemblyLoadContext.Default.LoadFromStream(output);
-            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 已完成 Stardew Valley.dll 内存 IL 织入（{patchedCount} 项，原文件未修改）。");
+            var msg = $"已完成 Stardew Valley.dll 内存 IL 织入（{patchedCount} 项，原文件未修改）。";
+            if (logInfo != null)
+            {
+                logInfo(msg);
+            }
+            else
+            {
+                Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}");
+            }
             return _cachedPatchedAssembly;
         }
     }

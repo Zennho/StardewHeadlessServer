@@ -34,7 +34,12 @@ public static class SmapiProcessSupervisor
     /// <summary>
     /// 释放内嵌桥接资产并托管运行 SMAPI 子进程，返回子进程退出码。
     /// </summary>
-    public static int Run(ServerConfig cfg, string gameDir, string effectiveGraphicsBackend, Action? onExitCleanup = null)
+    public static int Run(
+        ServerConfig cfg,
+        string gameDir,
+        string effectiveGraphicsBackend,
+        Action? onExitCleanup = null,
+        FileLogWriter? fileLogger = null)
     {
         var fullSaveDir = Path.GetFullPath(cfg.SaveDir);
         var fullModsDir = Path.GetFullPath(cfg.Mods.ModsDir);
@@ -105,8 +110,9 @@ public static class SmapiProcessSupervisor
             psi.Environment["XDG_CONFIG_HOME"] = xdgConfig;
         }
 
-        Console.WriteLine(
-            $"[{DateTime.Now:HH:mm:ss}] [INFO] [SUPERVISOR] 启动 SMAPI 模式: exe={smapiExe}, modsDir={fullModsDir}, saveDir={fullSaveDir}");
+        var startMsg = $"[SUPERVISOR] 启动 SMAPI 模式: exe={smapiExe}, modsDir={fullModsDir}, saveDir={fullSaveDir}";
+        fileLogger?.Write("INFO", startMsg);
+        Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {startMsg}");
 
         using var proc = Process.Start(psi)
             ?? throw new InvalidOperationException($"无法启动 SMAPI 子进程: {smapiExe}");
@@ -118,7 +124,9 @@ public static class SmapiProcessSupervisor
             {
                 return;
             }
-            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] [SUPERVISOR] 收到 {reason}，正在通知 SMAPI 桥接 Mod 优雅存盘退出...");
+            var shutdownMsg = $"[SUPERVISOR] 收到 {reason}，正在通知 SMAPI 桥接 Mod 优雅存盘退出...";
+            fileLogger?.Write("INFO", shutdownMsg);
+            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {shutdownMsg}");
             try
             {
                 Directory.CreateDirectory(runtimeDir);
@@ -126,7 +134,9 @@ public static class SmapiProcessSupervisor
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] [SUPERVISOR] 写入停服信号失败: {ex.Message}");
+                var warnMsg = $"[SUPERVISOR] 写入停服信号失败: {ex.Message}";
+                fileLogger?.Write("WARN", warnMsg);
+                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {warnMsg}");
             }
         }
 
@@ -148,7 +158,9 @@ public static class SmapiProcessSupervisor
                 {
                     if (!proc.WaitForExit(GracefulShutdownTimeoutMs))
                     {
-                        Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] [SUPERVISOR] 等待子进程优雅退出超时（{GracefulShutdownTimeoutMs / 1000}s），执行强制终止。");
+                        var timeoutMsg = $"[SUPERVISOR] 等待子进程优雅退出超时（{GracefulShutdownTimeoutMs / 1000}s），执行强制终止。";
+                        fileLogger?.Write("WARN", timeoutMsg);
+                        Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {timeoutMsg}");
                         try
                         {
                             proc.Kill(entireProcessTree: true);

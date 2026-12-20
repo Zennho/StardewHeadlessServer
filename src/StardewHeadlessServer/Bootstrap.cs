@@ -52,108 +52,177 @@ public static class Bootstrap
             return 0;
         }
 
-        if (cfg.ConfigAutoCreated)
-        {
-            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 已自动生成默认配置文件: {cfg.ConfigPath}");
-        }
         if (cfg.InitConfigOnly)
         {
+            if (cfg.ConfigAutoCreated)
+            {
+                Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 已自动生成默认配置文件: {cfg.ConfigPath}");
+            }
             Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 配置文件已就绪，请按需编辑后直接运行本程序启动。");
             return 0;
         }
 
-        bool gameReady = !string.IsNullOrWhiteSpace(cfg.GameDir)
-            && Directory.Exists(cfg.GameDir)
-            && File.Exists(Path.Combine(cfg.GameDir, "Stardew Valley.dll"));
-
-        bool gameUpdatedBySteamCmd = false;
-        if (cfg.InstallGameOnly
-            || cfg.ForceUpdateGame
-            || (cfg.SteamCmd.Enabled && (!gameReady || cfg.SteamCmd.AutoUpdateOnStart)))
+        FileLogWriter? fileLogger = null;
+        if (cfg.Logging.Enabled)
         {
             try
             {
-                cfg.GameDir = SteamCmdInstaller.InstallOrUpdateGame(
-                    cfg.SteamCmd,
-                    msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"),
-                    msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}"));
-                gameReady = true;
-                gameUpdatedBySteamCmd = true;
+                fileLogger = new FileLogWriter(
+                    cfg.ResolveLogDirectory(),
+                    "server",
+                    cfg.Logging.MaxFileSizeMb,
+                    cfg.Logging.MaxFiles);
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => fileLogger.Dispose();
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] SteamCMD 拉取/更新失败: {ex.Message}");
-                return 4;
-            }
-
-            if (cfg.InstallGameOnly && !cfg.InstallSmapiOnly)
-            {
-                Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 游戏文件已安装就绪，后续可直接运行本程序启动服务器。");
-                return 0;
+                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] 初始化文件日志失败（将仅输出到终端）: {ex.Message}");
+                fileLogger = null;
             }
         }
 
-        if (!gameReady)
+        void LogInfo(string msg)
         {
-            Console.Error.WriteLine($"未找到正版游戏程序集目录: {cfg.GameDir}");
-            Console.Error.WriteLine($"请在配置文件 {cfg.ConfigPath} 中:");
-            Console.Error.WriteLine("  1) 在 \"gameDir\" 字段填写正版《星露谷物语》安装目录，例如:");
-            Console.Error.WriteLine("     macOS:   \"~/Library/Application Support/Steam/steamapps/common/Stardew Valley/Contents/MacOS\"");
-            Console.Error.WriteLine("     Linux:   \"~/.local/share/Steam/steamapps/common/Stardew Valley\"");
-            Console.Error.WriteLine("     Windows: \"C:\\\\Program Files (x86)\\\\Steam\\\\steamapps\\\\common\\\\Stardew Valley\"");
-            Console.Error.WriteLine("  2) 或者将 \"steamCmd.enabled\" 设为 true（并配置 steamCmd.username），或直接运行 --install-game 自动通过 SteamCMD 拉取。");
-            Console.Error.WriteLine("也可通过环境变量 STARDEW_GAME_DIR 或参数 --game-dir 临时指定。");
-            return 3;
+            fileLogger?.Write("INFO", msg);
+            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}");
         }
 
-        _gameDir = Path.GetFullPath(cfg.GameDir);
-
-        // SMAPI 自动安装/校验（含 SteamCMD 更新后自动同步 StardewModdingAPI.deps.json）
-        if (cfg.InstallSmapiOnly || cfg.Mods.Enabled)
+        void LogWarn(string msg)
         {
-            try
+            fileLogger?.Write("WARN", msg);
+            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}");
+        }
+
+        void LogError(string msg)
+        {
+            fileLogger?.Write("ERROR", msg);
+            Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] {msg}");
+        }
+
+        try
+        {
+            if (cfg.ConfigAutoCreated)
             {
-                SmapiInstaller.InstallOrVerifySmapi(
-                    cfg.Mods,
-                    _gameDir,
-                    msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"),
-                    msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}"),
-                    forceReinstall: false);
-                if (gameUpdatedBySteamCmd)
+                LogInfo($"已自动生成默认配置文件: {cfg.ConfigPath}");
+            }
+            if (fileLogger != null)
+            {
+                LogInfo($"文件日志已启用: dir={fileLogger.LogDirectory}, prefix={fileLogger.FilePrefix}, maxFileSizeMb={cfg.Logging.MaxFileSizeMb}, maxFiles={cfg.Logging.MaxFiles}");
+            }
+
+            bool gameReady = !string.IsNullOrWhiteSpace(cfg.GameDir)
+                && Directory.Exists(cfg.GameDir)
+                && File.Exists(Path.Combine(cfg.GameDir, "Stardew Valley.dll"));
+
+            bool gameUpdatedBySteamCmd = false;
+            if (cfg.InstallGameOnly
+                || cfg.ForceUpdateGame
+                || (cfg.SteamCmd.Enabled && (!gameReady || cfg.SteamCmd.AutoUpdateOnStart)))
+            {
+                try
                 {
-                    SmapiInstaller.EnsureDepsJsonSynced(
-                        _gameDir,
-                        msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"));
+                    cfg.GameDir = SteamCmdInstaller.InstallOrUpdateGame(
+                        cfg.SteamCmd,
+                        LogInfo,
+                        LogWarn);
+                    gameReady = true;
+                    gameUpdatedBySteamCmd = true;
+                }
+                catch (Exception ex)
+                {
+                    LogError($"SteamCMD 拉取/更新失败: {ex.Message}");
+                    return 4;
+                }
+
+                if (cfg.InstallGameOnly && !cfg.InstallSmapiOnly)
+                {
+                    LogInfo("游戏文件已安装就绪，后续可直接运行本程序启动服务器。");
+                    return 0;
                 }
             }
-            catch (Exception ex)
+
+            if (!gameReady)
             {
-                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] SMAPI 安装/校验失败: {ex.Message}");
-                return 6;
+                LogError($"未找到正版游戏程序集目录: {cfg.GameDir}");
+                Console.Error.WriteLine($"请在配置文件 {cfg.ConfigPath} 中:");
+                Console.Error.WriteLine("  1) 在 \"gameDir\" 字段填写正版《星露谷物语》安装目录，例如:");
+                Console.Error.WriteLine("     macOS:   \"~/Library/Application Support/Steam/steamapps/common/Stardew Valley/Contents/MacOS\"");
+                Console.Error.WriteLine("     Linux:   \"~/.local/share/Steam/steamapps/common/Stardew Valley\"");
+                Console.Error.WriteLine("     Windows: \"C:\\\\Program Files (x86)\\\\Steam\\\\steamapps\\\\common\\\\Stardew Valley\"");
+                Console.Error.WriteLine("  2) 或者将 \"steamCmd.enabled\" 设为 true（并配置 steamCmd.username），或直接运行 --install-game 自动通过 SteamCMD 拉取。");
+                Console.Error.WriteLine("也可通过环境变量 STARDEW_GAME_DIR 或参数 --game-dir 临时指定。");
+                return 3;
             }
 
-            if (cfg.InstallSmapiOnly)
+            _gameDir = Path.GetFullPath(cfg.GameDir);
+
+            // SMAPI 自动安装/校验（含 SteamCMD 更新后自动同步 StardewModdingAPI.deps.json）
+            if (cfg.InstallSmapiOnly || cfg.Mods.Enabled)
             {
-                Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] SMAPI 已就绪，将 Mod 放入 {Path.GetFullPath(cfg.Mods.ModsDir)} 后启用 mods.enabled=true 即可启动。");
-                return 0;
+                try
+                {
+                    SmapiInstaller.InstallOrVerifySmapi(
+                        cfg.Mods,
+                        _gameDir,
+                        LogInfo,
+                        LogWarn,
+                        forceReinstall: false);
+                    if (gameUpdatedBySteamCmd)
+                    {
+                        SmapiInstaller.EnsureDepsJsonSynced(
+                            _gameDir,
+                            LogInfo);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogError($"SMAPI 安装/校验失败: {ex.Message}");
+                    return 6;
+                }
+
+                if (cfg.InstallSmapiOnly)
+                {
+                    LogInfo($"SMAPI 已就绪，将 Mod 放入 {Path.GetFullPath(cfg.Mods.ModsDir)} 后启用 mods.enabled=true 即可启动。");
+                    return 0;
+                }
             }
-        }
 
-        var displaySession = LinuxDisplayHelper.PrepareGraphicsEnvironment(
-            cfg.GraphicsBackend,
-            msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}"),
-            msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}"));
-        AppDomain.CurrentDomain.ProcessExit += (_, _) => displaySession.Dispose();
+            var displaySession = LinuxDisplayHelper.PrepareGraphicsEnvironment(
+                cfg.GraphicsBackend,
+                LogInfo,
+                LogWarn);
+            AppDomain.CurrentDomain.ProcessExit += (_, _) => displaySession.Dispose();
 
-        if (cfg.Mods.Enabled)
-        {
+            if (cfg.Mods.Enabled)
+            {
+                try
+                {
+                    return SmapiProcessSupervisor.Run(cfg, _gameDir, displaySession.EffectiveBackend, displaySession.Dispose, fileLogger);
+                }
+                catch (Exception ex)
+                {
+                    LogError($"SMAPI 模式启动/运行失败: {ex}");
+                    return 1;
+                }
+                finally
+                {
+                    displaySession.Dispose();
+                }
+            }
+
+            if (OperatingSystem.IsWindows())
+            {
+                TrySetWindowsDllDirectory(_gameDir);
+            }
+
+            InstallDynamicResolvers(LogInfo);
             try
             {
-                return SmapiProcessSupervisor.Run(cfg, _gameDir, displaySession.EffectiveBackend, displaySession.Dispose);
+                return HostEntry.RunGameHost(cfg, _gameDir, displaySession.EffectiveBackend, displaySession.Dispose, fileLogger);
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] SMAPI 模式启动/运行失败: {ex}");
+                LogError($"服务器启动/运行发生致命异常: {ex}");
                 return 1;
             }
             finally
@@ -161,25 +230,9 @@ public static class Bootstrap
                 displaySession.Dispose();
             }
         }
-
-        if (OperatingSystem.IsWindows())
-        {
-            TrySetWindowsDllDirectory(_gameDir);
-        }
-
-        InstallDynamicResolvers();
-        try
-        {
-            return HostEntry.RunGameHost(cfg, _gameDir, displaySession.EffectiveBackend, displaySession.Dispose);
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] 服务器启动/运行发生致命异常: {ex}");
-            return 1;
-        }
         finally
         {
-            displaySession.Dispose();
+            fileLogger?.Dispose();
         }
     }
 
@@ -197,7 +250,7 @@ public static class Bootstrap
         return Path.GetFullPath(AppContext.BaseDirectory);
     }
 
-    private static void InstallDynamicResolvers()
+    private static void InstallDynamicResolvers(Action<string>? logInfo = null)
     {
         if (_resolverInstalled)
         {
@@ -219,7 +272,7 @@ public static class Bootstrap
             }
             if (string.Equals(name.Name, "Stardew Valley", StringComparison.OrdinalIgnoreCase))
             {
-                return GameAssemblyPatcher.LoadPatchedStardewAssembly(_gameDir);
+                return GameAssemblyPatcher.LoadPatchedStardewAssembly(_gameDir, logInfo);
             }
             var candidate = Path.Combine(_gameDir, name.Name + ".dll");
             if (!File.Exists(candidate))
@@ -365,10 +418,26 @@ public static class Bootstrap
 internal static class HostEntry
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static int RunGameHost(ServerConfig cfg, string gameDir, string effectiveBackend, Action? onExitCleanup = null)
+    internal static int RunGameHost(
+        ServerConfig cfg,
+        string gameDir,
+        string effectiveBackend,
+        Action? onExitCleanup = null,
+        FileLogWriter? fileLogger = null)
     {
         ServerRuntimeState.Config = cfg;
-        ServerRuntimeState.CleanupOnExit = onExitCleanup;
+        ServerRuntimeState.FileLogger = fileLogger;
+        ServerRuntimeState.CleanupOnExit = () =>
+        {
+            try
+            {
+                onExitCleanup?.Invoke();
+            }
+            finally
+            {
+                fileLogger?.Dispose();
+            }
+        };
         ServerRuntimeState.Admins = AdminStore.LoadAndMerge(cfg.SaveDir, cfg.AdminIds, cfg.AdminNames);
         ServerRuntimeState.Whitelist = WhitelistStore.LoadAndMerge(
             cfg.SaveDir,

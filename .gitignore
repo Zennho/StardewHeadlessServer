@@ -27,6 +27,7 @@ game/
 steamcmd/
 mods/
 data/
+logs/
 *.log
 
 # 严禁误提交正版游戏资产与原生库
