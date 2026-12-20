@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -73,7 +74,12 @@ public class UpdateCheckerTests
     public void UpdateChecker_GetCurrentVersion_ReturnsAssemblySemVer()
     {
         var current = UpdateChecker.GetCurrentVersion();
-        Assert.Equal("1.5.0", current);
+        var rawInfo = typeof(UpdateChecker).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        Assert.False(string.IsNullOrWhiteSpace(rawInfo));
+        var expected = rawInfo!.Split('+')[0].TrimStart('v', 'V');
+        Assert.Equal(expected, current);
+        Assert.NotEqual("0.0.0", current);
         Assert.True(SemanticVersion.TryParse(current, out _));
     }
 

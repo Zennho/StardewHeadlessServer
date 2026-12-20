@@ -1,7 +1,7 @@
 <Project>
   <!-- 统一管理 StardewHeadlessServer 自身项目版本号（排除 SMAPI 编译期存根 *Ref 项目） -->
   <PropertyGroup Condition="!$(MSBuildProjectName.EndsWith('Ref'))">
-    <Version>1.5.0</Version>
+    <Version>1.6.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 </Project>

@@ -55,7 +55,7 @@ RUN chmod +x /app/stardew-headless
 # 目标 2（默认）：从 GitHub Releases 下载指定版本单文件二进制
 FROM runtime-base AS from-release
 ARG GITHUB_REPO=Zennho/StardewHeadlessServer
-ARG RELEASE_VERSION=v1.5.0
+ARG RELEASE_VERSION=v1.6.0
 RUN curl -fsSL "https://github.com/${GITHUB_REPO}/releases/download/${RELEASE_VERSION}/stardew-headless-${RELEASE_VERSION}-linux-x64.tar.gz" \
         | tar -xzf - -C /tmp \
     && mv "/tmp/stardew-headless-${RELEASE_VERSION}-linux-x64/stardew-headless" /app/stardew-headless \
