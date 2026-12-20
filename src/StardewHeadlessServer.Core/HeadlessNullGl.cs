@@ -193,11 +193,8 @@ public static unsafe class HeadlessNullGl
 
             try
             {
-                // 再次确保无头视频驱动环境变量已就位（早于访问 Sdl+Window / Sdl+GL 静态构造）
-                if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SDL_VIDEODRIVER")))
-                {
-                    Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", "dummy");
-                }
+                // 强制覆盖为无头视频驱动（早于访问 Sdl+Window / Sdl+GL 静态构造，防止宿主机变量干扰）
+                Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", "dummy");
 
                 var windowType = monoGameAssembly.GetType("Sdl+Window");
                 var glType = monoGameAssembly.GetType("Sdl+GL");

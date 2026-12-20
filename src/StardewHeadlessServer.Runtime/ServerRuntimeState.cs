@@ -77,7 +77,7 @@ public static class ServerRuntimeState
         return LocalizedContentManager.CurrentLanguageCode;
     }
 
-    /// <summary>优雅停服退出前执行的宿主清理回调（如关闭内置托管 Xvfb）。</summary>
+    /// <summary>优雅停服退出前执行的宿主清理回调（如刷新并关闭日志文件）。</summary>
     public static Action? CleanupOnExit { get; set; }
 
     private static readonly FieldInfo? MultiplayerField =

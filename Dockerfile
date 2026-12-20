@@ -5,7 +5,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
     LC_ALL=C.UTF-8
 
-# 安装精简运行依赖与 32 位 SteamCMD 支持（默认启用零依赖 NullGL 后端，无需 Xvfb/Mesa/X11/OpenGL）
+# 安装精简运行依赖与 32 位 SteamCMD 支持（完全无头运行，无需任何图形/显示系统依赖）
 RUN dpkg --add-architecture i386 \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -36,10 +36,7 @@ ENV STEAMCMD_ENABLED=true \
     STEAMCMD_PATH=/opt/steamcmd/steamcmd.sh \
     STEAMCMD_DIR=/data/steamcmd \
     STEAM_INSTALL_DIR=/data/game \
-    MODS_DIR=/data/mods \
-    GRAPHICS_BACKEND=nullgl \
-    SDL_VIDEODRIVER=dummy \
-    SDL_AUDIODRIVER=dummy
+    MODS_DIR=/data/mods
 
 EXPOSE 24642/udp
 VOLUME ["/data"]

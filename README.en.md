@@ -6,7 +6,7 @@
 
 **Pure C# Cross-Platform Headless Dedicated Server for Stardew Valley 1.6.15**
 
-*No Window · No Xvfb/Mesa Dependencies · Single-File Binary · Vanilla & SMAPI Dual-Mode · Built-in SteamCMD & Docker*
+*Pure Headless · Zero GUI Dependencies · Single-File Binary · Vanilla & SMAPI Dual-Mode · Built-in SteamCMD & Docker*
 
 [![Release](https://img.shields.io/github/v/release/Zennho/StardewHeadlessServer?style=flat-square&color=2ea44f&label=Release)](https://github.com/Zennho/StardewHeadlessServer/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
@@ -14,7 +14,7 @@
 [![Stardew Valley](https://img.shields.io/badge/Stardew%20Valley-1.6.15-f4a261?style=flat-square)](https://www.stardewvalley.net/)
 [![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows-informational?style=flat-square)](https://github.com/Zennho/StardewHeadlessServer/releases)
 [![Docker](https://img.shields.io/badge/Docker-linux%2Famd64-2496ED?style=flat-square&logo=docker&logoColor=white)](Dockerfile)
-[![Zero Xvfb](https://img.shields.io/badge/HeadlessNullGL-No%20Xvfb%20%2F%20Mesa-success?style=flat-square)](#key-features)
+[![Pure Headless](https://img.shields.io/badge/HeadlessNullGL-Zero%20GUI%20Deps-success?style=flat-square)](#key-features)
 
 [简体中文](README.md) · **English**
 
@@ -33,7 +33,7 @@
 ## Key Features
 
 - 🎮 **100% Authentic Vanilla Gameplay**: Directly hosts the official `1.6.15` game engine and native XML save format — farming, NPC schedules & shops, cabins & buildings, mines, fishing, Community Center, festivals, and multiplayer mutexes all work identically to vanilla.
-- 🧠 **Zero Graphics/Audio System Dependencies (`HeadlessNullGL`)**: Ships a pure C# in-memory OpenGL backend paired with `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`. On Linux, **no `Xvfb`, Mesa, EGL, or X11 libraries are required**. Supports in-memory textures (uncompressed & DXT compressed, `Texture2D.SetData/GetData`), VBO/IBO buffers, and shader/FBO state. Optional fallback backends: `offscreen`, `xvfb`, and `native`.
+- 🧠 **Pure Headless — Zero GUI Dependencies (`HeadlessNullGL`)**: All platforms (Linux / macOS / Windows) unconditionally use the built-in pure C# in-memory OpenGL backend with headless virtual drivers — **no GUI, window server, or display system packages required, and no graphics configuration needed**. Supports in-memory textures (uncompressed & DXT compressed, `Texture2D.SetData/GetData`), VBO/IBO buffers, and shader/FBO state.
 - 📦 **Pure C# Cross-Platform Single-File Binary**: Distributed as a single self-contained executable for `linux-x64`, `osx-x64`, and `win-x64` — **no C/C++ launcher and no shell wrapper scripts**. Configured via `server.json` (auto-generated on first launch, supports comments and trailing commas) with strict precedence: `server.json < Environment Variables < CLI Flags`.
 - 🧩 **Vanilla & SMAPI Dual-Mode**:
   - **Vanilla mode** (default, `mods.enabled: false`): zero-disk-modification in-memory IL weaving via `Mono.Cecil` for minimal overhead and maximum stability.
@@ -53,7 +53,7 @@
 
 | Dimension | StardewHeadlessServer | Desktop / VNC / Xvfb Hosting |
 | --- | --- | --- |
-| Graphics Dependencies | **None by default** (`HeadlessNullGL`) | Full desktop or `Xvfb` + Mesa/X11 |
+| Graphics Dependencies | **None** (`HeadlessNullGL`) | Full desktop or `Xvfb` + Mesa/X11 |
 | Audio Dependencies | Silent `DummyAudioEngine` + `dummy` driver | Requires ALSA/PulseAudio or virtual sink |
 | Deployment | **Single binary** / minimal Docker image | Manual scripts & display session setup |
 | Local Dual-Client Testing | Native (`NullSDKHelper` isolation) | Often conflicts with Steam session |
@@ -112,7 +112,7 @@ Download the archive for your platform from [GitHub Releases](https://github.com
 
 ### Option B: Docker Compose (Recommended for Linux VPS)
 
-Uses [`Dockerfile`](Dockerfile) (`linux/amd64`, zero-dependency `NullGL` + preinstalled 32-bit `SteamCMD`) and [`docker-compose.yml`](docker-compose.yml). All configs, saves, backups, logs, game files, and Steam credentials persist under `./data`:
+Uses [`Dockerfile`](Dockerfile) (`linux/amd64`, zero GUI deps + preinstalled 32-bit `SteamCMD`) and [`docker-compose.yml`](docker-compose.yml). All configs, saves, backups, logs, game files, and Steam credentials persist under `./data`:
 
 ```bash
 # 1. First-time interactive login & download of Stardew Valley to ./data/game
@@ -202,10 +202,6 @@ Vanilla mode is enabled by default (`mods.enabled: false`). Enable `mods.enabled
 - Relaxes `maxPlayers` and `startingCabins` validation up to `64` in SMAPI mode.
 - **Mod Guidance**: Content/gameplay mods (Content Patcher, SpaceCore, SVE) must match between server and clients. Avoid placing client-only UI/visual mods (UI Info Suite 2, Lookup Anything, etc.) in the server's `mods/` folder. Allocate 2–4 GB RAM for large modpacks.
 
-### Headless Graphics Backends
-
-On Linux, `graphicsBackend: "auto"` selects zero-dependency **`nullgl`** (`HeadlessNullGL` + `SDL_VIDEODRIVER=dummy`) with no `xvfb` or X11 packages needed. If a rare mod depends on GPU-rasterized `RenderTarget2D` readbacks, switch to `--graphics-backend offscreen` or `--graphics-backend xvfb` and install Mesa/Xvfb.
-
 ### Persistent Rolling File Logging
 
 Logs are written to `<saveDir>/logs/` by default (UTF-8 no BOM, `AutoFlush`):
@@ -276,7 +272,6 @@ See [`server.example.json`](server.example.json) for the reference template (JSO
     "timeoutSeconds": 5,
     "includePrerelease": false
   },
-  "graphicsBackend": "auto",
   "verbose": false
 }
 ```
@@ -328,7 +323,6 @@ See [`server.example.json`](server.example.json) for the reference template (JSO
 | `updateCheck.repository` | `"Zennho/StardewHeadlessServer"` | GitHub repository (`owner/repo`) |
 | `updateCheck.timeoutSeconds` | `5` | HTTP timeout in seconds (`1..60`) |
 | `updateCheck.includePrerelease` | `false` | Include pre-release versions |
-| `graphicsBackend` | `"auto"` | `auto` (`nullgl` on Linux, `native` elsewhere), `nullgl`, `offscreen`, `xvfb`, `native` |
 | `verbose` | `false` | Enable verbose debug logging |
 
 </details>
@@ -338,7 +332,7 @@ See [`server.example.json`](server.example.json) for the reference template (JSO
 
 | Area | Environment Variables | Notes |
 | --- | --- | --- |
-| Game & Graphics | `STARDEW_GAME_DIR`, `GRAPHICS_BACKEND` | Game directory and graphics backend |
+| Game Directory | `STARDEW_GAME_DIR` | Game assembly directory |
 | SteamCMD | `STEAMCMD_ENABLED`, `STEAMCMD_AUTO_UPDATE`, `STEAMCMD_PATH`, `STEAMCMD_DIR`, `STEAM_INSTALL_DIR` | SteamCMD behavior and paths |
 | Steam Credentials | `STEAM_USERNAME`, `STEAM_PASSWORD`, `STEAM_GUARD_CODE` | Username, in-memory password & Guard code |
 | SMAPI / Mods | `MODS_ENABLED`, `MODS_DIR`, `SMAPI_AUTO_INSTALL`, `SMAPI_VERSION`, `SMAPI_ZIP_PATH`, `SMAPI_DOWNLOAD_URL`, `MODS_SKIP_DRAW` | SMAPI mode and installer settings |
@@ -357,7 +351,7 @@ StardewHeadlessServer.slnx
 LICENSE                                 # MIT License
 README.md / README.en.md                # Simplified Chinese / English documentation
 server.example.json                     # Reference config template
-Dockerfile                              # Minimal linux/amd64 image (NullGL + SteamCMD)
+Dockerfile                              # Minimal linux/amd64 image (Zero GUI deps + SteamCMD)
 docker-compose.yml                      # Docker Compose orchestration
 docker/entrypoint.sh                    # Container entrypoint (PID 1 graceful stop)
 src/
@@ -367,10 +361,10 @@ src/
 ├── StardewHeadlessServer.Runtime/      # Shared runtime (patch handlers, session controller, commands)
 ├── StardewHeadlessServer.SmapiToolkitRef/ # Compile-time SMAPI Toolkit stubs (never shipped)
 ├── StardewHeadlessServer.SmapiRef/     # Compile-time SMAPI API stubs (never shipped)
-├── StardewHeadlessServer.StartupHook/  # DOTNET_STARTUP_HOOKS early hook (NullGL + NullSDKHelper)
+├── StardewHeadlessServer.StartupHook/  # DOTNET_STARTUP_HOOKS early hook (HeadlessNullGL + NullSDKHelper)
 ├── StardewHeadlessServer.Mod/          # Built-in SMAPI bridge mod (Harmony, events, console)
 └── StardewHeadlessServer/              # Single-file entry, Mono.Cecil IL weaver & SMAPI supervisor
-tests/StardewHeadlessServer.Tests/      # xUnit unit tests (55 tests)
+tests/StardewHeadlessServer.Tests/      # xUnit unit tests (51 tests)
 docs/                                   # 1.6.15 protocol & architecture notes
 ```
 
@@ -431,7 +425,7 @@ Replies automatically match each recipient's client `LanguageCode` (msg `10`) fo
 | `2` | Invalid configuration file, environment variable, or CLI flag |
 | `3` | Game directory not found (missing `Stardew Valley.dll`) |
 | `4` | SteamCMD download/update failure |
-| `5` | Graphics context initialization failed (`NoSuitableGraphicsDeviceException`) |
+| `5` | Headless in-memory graphics backend (`HeadlessNullGL`) initialization failed (e.g. missing bundled SDL2 native library) |
 | `6` | SMAPI installation or verification failed |
 | `7` | `--check-update` failed |
 
@@ -457,11 +451,6 @@ No. Dedicated server logic automatically pauses the clock when zero real players
 <details>
 <summary><b>Why can't friends connect to my public IP?</b></summary>
 Ensure <b>UDP</b> port <code>24642</code> (not TCP) is allowed in both your cloud security group and local firewall, and verify that server and clients share Stardew Valley <code>1.6.15</code> (plus matching content mods if enabled).
-</details>
-
-<details>
-<summary><b>What if a mod requires real <code>RenderTarget2D</code> readbacks on Linux?</b></summary>
-<code>HeadlessNullGL</code> skips GPU rasterization by default. Switch <code>graphicsBackend</code> to <code>"offscreen"</code> or <code>"xvfb"</code> (or pass <code>--graphics-backend xvfb</code>) and install Mesa/Xvfb packages.
 </details>
 
 ---

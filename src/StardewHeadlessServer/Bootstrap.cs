@@ -26,7 +26,8 @@ public static class Bootstrap
     /// </summary>
     public static int Main(string[] args)
     {
-        // 必须在任何 SDL / MonoGame 类型加载前设置无头音频与后台运行环境变量
+        // 必须在任何 SDL / MonoGame 类型加载前强制设置无头视频/音频与后台运行环境变量
+        Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", "dummy");
         Environment.SetEnvironmentVariable("SDL_AUDIODRIVER", "dummy");
         if (OperatingSystem.IsMacOS())
         {
@@ -249,26 +250,16 @@ public static class Bootstrap
                 });
             }
 
-            var displaySession = LinuxDisplayHelper.PrepareGraphicsEnvironment(
-                cfg.GraphicsBackend,
-                LogInfo,
-                LogWarn);
-            AppDomain.CurrentDomain.ProcessExit += (_, _) => displaySession.Dispose();
-
             if (cfg.Mods.Enabled)
             {
                 try
                 {
-                    return SmapiProcessSupervisor.Run(cfg, _gameDir, displaySession.EffectiveBackend, displaySession.Dispose, fileLogger);
+                    return SmapiProcessSupervisor.Run(cfg, _gameDir, fileLogger);
                 }
                 catch (Exception ex)
                 {
                     LogError($"SMAPI 模式启动/运行失败: {ex}");
                     return 1;
-                }
-                finally
-                {
-                    displaySession.Dispose();
                 }
             }
 
@@ -280,16 +271,12 @@ public static class Bootstrap
             InstallDynamicResolvers(LogInfo);
             try
             {
-                return HostEntry.RunGameHost(cfg, _gameDir, displaySession.EffectiveBackend, displaySession.Dispose, fileLogger, updateCheckTask);
+                return HostEntry.RunGameHost(cfg, _gameDir, fileLogger, updateCheckTask);
             }
             catch (Exception ex)
             {
                 LogError($"服务器启动/运行发生致命异常: {ex}");
                 return 1;
-            }
-            finally
-            {
-                displaySession.Dispose();
             }
         }
         finally
@@ -485,8 +472,6 @@ internal static class HostEntry
     internal static int RunGameHost(
         ServerConfig cfg,
         string gameDir,
-        string effectiveBackend,
-        Action? onExitCleanup = null,
         FileLogWriter? fileLogger = null,
         Task<UpdateCheckResult?>? updateCheckTask = null)
     {
@@ -499,17 +484,7 @@ internal static class HostEntry
                 ServerRuntimeState.LatestUpdateResult = t.Result;
             }
         }, TaskScheduler.Default);
-        ServerRuntimeState.CleanupOnExit = () =>
-        {
-            try
-            {
-                onExitCleanup?.Invoke();
-            }
-            finally
-            {
-                fileLogger?.Dispose();
-            }
-        };
+        ServerRuntimeState.CleanupOnExit = () => fileLogger?.Dispose();
         ServerRuntimeState.Admins = AdminStore.LoadAndMerge(cfg.SaveDir, cfg.AdminIds, cfg.AdminNames);
         ServerRuntimeState.Whitelist = WhitelistStore.LoadAndMerge(
             cfg.SaveDir,
@@ -535,19 +510,12 @@ internal static class HostEntry
         // 必须在任何游戏类型静态初始化前先绑定 HeadlessHooks 回调
         HeadlessPatches.ApplyAll();
         ConfigureTitleContainer(gameDir);
-        if (string.Equals(effectiveBackend, "nullgl", StringComparison.OrdinalIgnoreCase))
+        if (!HeadlessNullGl.Install(
+                typeof(Microsoft.Xna.Framework.Game).Assembly,
+                ServerRuntimeState.LogInfo,
+                ServerRuntimeState.LogWarn))
         {
-            if (!HeadlessNullGl.Install(
-                    typeof(Microsoft.Xna.Framework.Game).Assembly,
-                    ServerRuntimeState.LogInfo,
-                    ServerRuntimeState.LogWarn))
-            {
-                throw new InvalidOperationException("HeadlessNullGL 后端安装失败。");
-            }
-        }
-        else
-        {
-            SuppressSdlWindowShow();
+            throw new InvalidOperationException("HeadlessNullGL 后端安装失败。");
         }
         InstallNullSdkHelper();
         StartConsoleReaderThread();
@@ -563,23 +531,12 @@ internal static class HostEntry
         }
         catch (Microsoft.Xna.Framework.Graphics.NoSuitableGraphicsDeviceException ex)
         {
-            ServerRuntimeState.LogError($"图形上下文初始化失败: {ex.Message}");
+            ServerRuntimeState.LogError($"无头内存图形后端初始化失败: {ex.Message}");
             if (ex.InnerException != null)
             {
                 ServerRuntimeState.LogError($"内部原因: {ex.InnerException.GetType().Name}: {ex.InnerException.Message}");
             }
-            if (OperatingSystem.IsLinux())
-            {
-                Console.Error.WriteLine(LinuxDisplayHelper.FormatLinuxGraphicsHelpMessage());
-            }
-            try
-            {
-                onExitCleanup?.Invoke();
-            }
-            catch
-            {
-                // 忽略清理告警
-            }
+            ServerRuntimeState.LogError("请检查游戏目录下自带的 SDL2 原生库是否完整且可加载。");
             return 5;
         }
     }
@@ -628,33 +585,6 @@ internal static class HostEntry
         {
             ServerRuntimeState.LogWarn($"设置 TitleContainer.Location 失败: {ex.Message}");
         }
-    }
-
-    private static void SuppressSdlWindowShow()
-    {
-        try
-        {
-            var mgAsm = typeof(Microsoft.Xna.Framework.Game).Assembly;
-            var windowType = mgAsm.GetType("Sdl+Window");
-            var showField = windowType?.GetField("Show", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
-            if (showField == null)
-            {
-                ServerRuntimeState.LogWarn("未找到 MonoGame Sdl+Window.Show 字段，窗口可能短暂可见。");
-                return;
-            }
-            var noopMethod = typeof(HostEntry).GetMethod(nameof(NoopShowWindow), BindingFlags.NonPublic | BindingFlags.Static)!;
-            var noopDelegate = Delegate.CreateDelegate(showField.FieldType, noopMethod);
-            showField.SetValue(null, noopDelegate);
-            ServerRuntimeState.LogInfo("已禁用 Sdl+Window.Show（窗口保持永久隐藏）。");
-        }
-        catch (Exception ex)
-        {
-            ServerRuntimeState.LogWarn($"禁用 Sdl+Window.Show 失败: {ex.Message}");
-        }
-    }
-
-    private static void NoopShowWindow(IntPtr _window)
-    {
     }
 
     private static void InstallNullSdkHelper()

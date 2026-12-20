@@ -37,8 +37,6 @@ public static class SmapiProcessSupervisor
     public static int Run(
         ServerConfig cfg,
         string gameDir,
-        string effectiveGraphicsBackend,
-        Action? onExitCleanup = null,
         FileLogWriter? fileLogger = null)
     {
         var fullSaveDir = Path.GetFullPath(cfg.SaveDir);
@@ -92,11 +90,7 @@ public static class SmapiProcessSupervisor
         psi.Environment["STARDEW_HEADLESS_CONFIG"] = cfg.ConfigPath;
         psi.Environment["STARDEW_HEADLESS_RUNTIME_CONFIG"] = effectiveConfigPath;
         psi.Environment["STARDEW_HEADLESS_SHUTDOWN_SIGNAL"] = signalPath;
-        psi.Environment["STARDEW_HEADLESS_GRAPHICS_BACKEND"] = effectiveGraphicsBackend;
-        if (string.Equals(effectiveGraphicsBackend, "nullgl", StringComparison.OrdinalIgnoreCase))
-        {
-            psi.Environment["SDL_VIDEODRIVER"] = "dummy";
-        }
+        psi.Environment["SDL_VIDEODRIVER"] = "dummy";
         psi.Environment["SDL_AUDIODRIVER"] = "dummy";
         if (OperatingSystem.IsMacOS())
         {
@@ -181,14 +175,6 @@ public static class SmapiProcessSupervisor
         {
             Console.CancelKeyPress -= cancelHandler;
             TryDeleteFile(signalPath);
-            try
-            {
-                onExitCleanup?.Invoke();
-            }
-            catch
-            {
-                // 忽略显示会话清理告警
-            }
         }
     }
 

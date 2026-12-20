@@ -494,58 +494,6 @@ public class CoreTests
     }
 
     [Fact]
-    public void LinuxDisplayHelper_FindFreeDisplayNumber_SkipsOccupiedLockFiles()
-    {
-        var tmp = Path.Combine(Path.GetTempPath(), $"sd_xvfb_lock_{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tmp);
-        try
-        {
-            File.WriteAllText(Path.Combine(tmp, ".X99-lock"), "1234\n");
-            Assert.Equal(100, LinuxDisplayHelper.FindFreeDisplayNumber(99, 110, tmp));
-
-            var unixDir = Path.Combine(tmp, ".X11-unix");
-            Directory.CreateDirectory(unixDir);
-            File.WriteAllText(Path.Combine(unixDir, "X100"), string.Empty);
-            Assert.Equal(101, LinuxDisplayHelper.FindFreeDisplayNumber(99, 110, tmp));
-        }
-        finally
-        {
-            if (Directory.Exists(tmp))
-            {
-                Directory.Delete(tmp, recursive: true);
-            }
-        }
-    }
-
-    [Fact]
-    public void LinuxDisplayHelper_EnsureLinuxDisplay_NoOpWhenDisplayAlreadySet()
-    {
-        var prevDisplay = Environment.GetEnvironmentVariable("DISPLAY");
-        try
-        {
-            Environment.SetEnvironmentVariable("DISPLAY", ":42");
-            using var session = LinuxDisplayHelper.EnsureLinuxDisplay(_ => { }, _ => { });
-            Assert.Null(session.DisplayNumber);
-            Assert.False(session.UsedOffscreenFallback);
-            Assert.Equal(":42", Environment.GetEnvironmentVariable("DISPLAY"));
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("DISPLAY", prevDisplay);
-        }
-    }
-
-    [Fact]
-    public void LinuxDisplayHelper_FormatHelpMessage_ContainsDistroCommands()
-    {
-        var help = LinuxDisplayHelper.FormatLinuxGraphicsHelpMessage();
-        Assert.Contains("xvfb", help);
-        Assert.Contains("apt-get", help);
-        Assert.Contains("dnf", help);
-        Assert.Contains("pacman", help);
-    }
-
-    [Fact]
     public void CommandParser_ModsVerb_IsPublic()
     {
         Assert.True(CommandParser.IsPublicVerb("mods"));
@@ -682,71 +630,35 @@ public class CoreTests
     }
 
     [Fact]
-    public void ServerConfig_GraphicsBackend_AutoCreatesEnvCliAndValidation()
+    public void ServerConfig_NoGraphicsBackendConfig_AndIgnoresLegacyField()
     {
-        var tmp = Path.Combine(Path.GetTempPath(), $"sd_gfx_cfg_{Guid.NewGuid():N}");
-        var prevEnv = Environment.GetEnvironmentVariable("GRAPHICS_BACKEND");
+        var tmp = Path.Combine(Path.GetTempPath(), $"sd_no_gfx_cfg_{Guid.NewGuid():N}");
         try
         {
             var initCfg = ServerConfig.LoadFromConfigAndArgs(new[] { "--init-config" }, tmp);
             var json = File.ReadAllText(initCfg.ConfigPath);
-            Assert.Contains("\"graphicsBackend\": \"auto\"", json);
+            Assert.DoesNotContain("graphicsBackend", json, StringComparison.OrdinalIgnoreCase);
 
-            // JSON 读取
-            var customPath = Path.Combine(tmp, "custom.json");
-            File.WriteAllText(customPath, """{ "graphicsBackend": "OFFSCREEN" }""");
-            var fromJson = ServerConfig.LoadFromConfigAndArgs(new[] { "-c", customPath }, tmp);
-            Assert.Equal("offscreen", fromJson.GraphicsBackend);
+            var usage = ServerConfig.FormatUsage();
+            Assert.DoesNotContain("--graphics-backend", usage, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("GRAPHICS_BACKEND", usage, StringComparison.OrdinalIgnoreCase);
 
-            // 环境变量覆盖 JSON
-            Environment.SetEnvironmentVariable("GRAPHICS_BACKEND", "NullGL");
-            var fromEnv = ServerConfig.LoadFromConfigAndArgs(new[] { "-c", customPath }, tmp);
-            Assert.Equal("nullgl", fromEnv.GraphicsBackend);
+            // 历史 server.json 中残留 graphicsBackend 字段时应平滑忽略不抛错
+            var legacyPath = Path.Combine(tmp, "legacy.json");
+            File.WriteAllText(legacyPath, """{ "port": 24650, "graphicsBackend": "xvfb" }""");
+            var legacyCfg = ServerConfig.LoadFromConfigAndArgs(new[] { "-c", legacyPath }, tmp);
+            Assert.Equal(24650, legacyCfg.Port);
 
-            // CLI 覆盖环境变量
-            var fromCli = ServerConfig.LoadFromConfigAndArgs(
-                new[] { "-c", customPath, "--graphics-backend", "xvfb" },
-                tmp);
-            Assert.Equal("xvfb", fromCli.GraphicsBackend);
-
-            // 非法值拒绝
+            // CLI 传入已移除的 --graphics-backend 参数时应拒绝
             Assert.Throws<ArgumentException>(() =>
-                ServerConfig.LoadFromConfigAndArgs(new[] { "--graphics-backend", "vulkan" }, tmp));
+                ServerConfig.LoadFromConfigAndArgs(new[] { "--graphics-backend", "nullgl" }, tmp));
         }
         finally
         {
-            Environment.SetEnvironmentVariable("GRAPHICS_BACKEND", prevEnv);
             if (Directory.Exists(tmp))
             {
                 Directory.Delete(tmp, recursive: true);
             }
-        }
-    }
-
-    [Fact]
-    public void LinuxDisplayHelper_ResolveBackendAndPrepareNullGl()
-    {
-        Assert.Equal("nullgl", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("auto", isLinuxOverride: true));
-        Assert.Equal("native", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("auto", isLinuxOverride: false));
-        Assert.Equal("nullgl", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("NULLGL", isLinuxOverride: false));
-        Assert.Equal("offscreen", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("offscreen", isLinuxOverride: true));
-        Assert.Equal("xvfb", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("xvfb", isLinuxOverride: true));
-        Assert.Equal("native", LinuxDisplayHelper.ResolveEffectiveGraphicsBackend("native", isLinuxOverride: true));
-        Assert.Throws<ArgumentException>(() => LinuxDisplayHelper.NormalizeGraphicsBackend("directx"));
-
-        var prevVideo = Environment.GetEnvironmentVariable("SDL_VIDEODRIVER");
-        try
-        {
-            Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", null);
-            using var session = LinuxDisplayHelper.PrepareGraphicsEnvironment("nullgl", _ => { }, _ => { });
-            Assert.Equal("nullgl", session.EffectiveBackend);
-            Assert.Null(session.DisplayNumber);
-            Assert.False(session.UsedOffscreenFallback);
-            Assert.Equal("dummy", Environment.GetEnvironmentVariable("SDL_VIDEODRIVER"));
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable("SDL_VIDEODRIVER", prevVideo);
         }
     }
 

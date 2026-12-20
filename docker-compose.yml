@@ -24,8 +24,6 @@ services:
       STEAM_INSTALL_DIR: "/data/game"
       STEAMCMD_DIR: "/data/steamcmd"
       STEAMCMD_PATH: "/opt/steamcmd/steamcmd.sh"
-      # 默认使用零依赖 NullGL 后端（无需 Xvfb/Mesa/X11）；可选 nullgl / offscreen / xvfb / native
-      GRAPHICS_BACKEND: "nullgl"
       # 设为 "true" 即可启用 SMAPI 托管模式；将第三方 Mod 解压至 ./data/mods
       MODS_ENABLED: "false"
       MODS_DIR: "/data/mods"

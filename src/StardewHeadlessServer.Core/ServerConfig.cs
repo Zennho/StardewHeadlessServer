@@ -90,9 +90,6 @@ public sealed class ServerConfig
     /// <summary>最大同时在线玩家数（含虚拟主机占位，原版上限通常为 8）。</summary>
     public int MaxPlayers { get; set; } = 8;
 
-    /// <summary>图形后端选择（auto / nullgl / offscreen / xvfb / native；auto 在 Linux 下默认 nullgl）。</summary>
-    public string GraphicsBackend { get; set; } = "auto";
-
     /// <summary>是否输出详细调试日志。</summary>
     public bool Verbose { get; set; }
 
@@ -159,7 +156,6 @@ public sealed class ServerConfig
         public ModsSectionDto? Mods { get; set; } = new();
         public LoggingSectionDto? Logging { get; set; } = new();
         public UpdateCheckSectionDto? UpdateCheck { get; set; } = new();
-        public string? GraphicsBackend { get; set; } = "auto";
         public bool? Verbose { get; set; } = false;
     }
 
@@ -408,7 +404,6 @@ public sealed class ServerConfig
             Mods = new ModsSectionDto(),
             Logging = new LoggingSectionDto(),
             UpdateCheck = new UpdateCheckSectionDto(),
-            GraphicsBackend = "auto",
             Verbose = false
         };
 
@@ -560,7 +555,6 @@ public sealed class ServerConfig
         {
             throw new ArgumentException($"配置项 updateCheck.repository 无效: '{UpdateCheck.Repository}'（须为 owner/repo 格式）。");
         }
-        GraphicsBackend = LinuxDisplayHelper.NormalizeGraphicsBackend(GraphicsBackend);
     }
 
     /// <summary>
@@ -639,7 +633,6 @@ public sealed class ServerConfig
                 TimeoutSeconds = UpdateCheck.TimeoutSeconds,
                 IncludePrerelease = UpdateCheck.IncludePrerelease
             },
-            GraphicsBackend = GraphicsBackend,
             Verbose = Verbose
         };
 
@@ -718,12 +711,6 @@ public sealed class ServerConfig
         {
             cfg.Mods.SkipDraw = ParseBoolEnv("MODS_SKIP_DRAW", modsSkipDraw);
         }
-        var graphicsBackend = Environment.GetEnvironmentVariable("GRAPHICS_BACKEND");
-        if (!string.IsNullOrWhiteSpace(graphicsBackend))
-        {
-            cfg.GraphicsBackend = graphicsBackend.Trim();
-        }
-
         // 文件日志环境变量覆盖
         var logToFile = Environment.GetEnvironmentVariable("LOG_TO_FILE");
         if (!string.IsNullOrWhiteSpace(logToFile))
@@ -814,7 +801,6 @@ public sealed class ServerConfig
         cfg.SaveName = string.IsNullOrWhiteSpace(dto.SaveName) ? null : dto.SaveName.Trim();
         if (dto.MaxPlayers.HasValue) cfg.MaxPlayers = dto.MaxPlayers.Value;
         if (dto.MaxBackups.HasValue) cfg.MaxBackups = dto.MaxBackups.Value;
-        if (!string.IsNullOrWhiteSpace(dto.GraphicsBackend)) cfg.GraphicsBackend = dto.GraphicsBackend.Trim();
         if (dto.Verbose.HasValue) cfg.Verbose = dto.Verbose.Value;
 
         if (dto.Admins != null)
@@ -945,7 +931,6 @@ public sealed class ServerConfig
             or "--smapi-version"
             or "--smapi-zip"
             or "--mod-farm"
-            or "--graphics-backend"
             or "--log-dir" => true,
         _ => false
     };
@@ -1103,9 +1088,6 @@ public sealed class ServerConfig
                     break;
                 case "--smapi-zip":
                     cfg.Mods.SmapiZipPath = RequireValue(args, ref i, arg).Trim();
-                    break;
-                case "--graphics-backend":
-                    cfg.GraphicsBackend = RequireValue(args, ref i, arg).Trim();
                     break;
                 case "--log-dir":
                     cfg.Logging.Dir = RequireValue(args, ref i, arg).Trim();
@@ -1283,14 +1265,12 @@ public sealed class ServerConfig
           --whitelist-name <n..> 追加预设白名单角色名
           --max-backups <0..365> 覆盖每日自动存档备份保留份数（0 关闭）
           --max-players <2..16|64> 覆盖最大玩家数（SMAPI 模式可放宽至 64）
-          --graphics-backend <m> 覆盖图形后端（auto/nullgl/offscreen/xvfb/native；Linux 下 auto=nullgl）
           --log-dir <dir>        覆盖日志文件目录（默认 <saveDir>/logs）
           --no-log-file          禁用日志文件持久化，仅输出到终端
           --no-update-check      启动时不检查服务端更新
           --verbose              输出详细调试日志
 
         常用环境变量（适合 Docker / CI 部署）:
-          GRAPHICS_BACKEND                图形后端（auto/nullgl/offscreen/xvfb/native）
           UPDATE_CHECK_ENABLED=true|false 启动时是否后台检查更新（默认 true）
           UPDATE_CHECK_REPO               检查更新的 GitHub 仓库（owner/repo）
           UPDATE_CHECK_TIMEOUT_SECONDS    检查更新超时秒数（1..60，默认 5）

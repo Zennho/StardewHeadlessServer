@@ -6,7 +6,7 @@
 
 **《星露谷物语》1.6.15 纯 C# 跨平台独立无头专用服务器**
 
-*零弹窗 · 零 Xvfb/Mesa 图形依赖 · 单文件直启 · 原版 / SMAPI 双模式 · 内置 SteamCMD & Docker 部署*
+*纯无头 · 零图形依赖 · 单文件直启 · 原版 / SMAPI 双模式 · 内置 SteamCMD & Docker 部署*
 
 [![Release](https://img.shields.io/github/v/release/Zennho/StardewHeadlessServer?style=flat-square&color=2ea44f&label=Release)](https://github.com/Zennho/StardewHeadlessServer/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
@@ -14,7 +14,7 @@
 [![Stardew Valley](https://img.shields.io/badge/Stardew%20Valley-1.6.15-f4a261?style=flat-square)](https://www.stardewvalley.net/)
 [![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows-informational?style=flat-square)](https://github.com/Zennho/StardewHeadlessServer/releases)
 [![Docker](https://img.shields.io/badge/Docker-linux%2Famd64-2496ED?style=flat-square&logo=docker&logoColor=white)](Dockerfile)
-[![Zero Xvfb](https://img.shields.io/badge/HeadlessNullGL-No%20Xvfb%20%2F%20Mesa-success?style=flat-square)](#核心特点)
+[![Pure Headless](https://img.shields.io/badge/HeadlessNullGL-Zero%20GUI%20Deps-success?style=flat-square)](#核心特点)
 
 **简体中文** · [English](README.en.md)
 
@@ -33,7 +33,7 @@
 ## 核心特点
 
 - 🎮 **100% 原版完整玩法**：直接复用正版 `1.6.15` 托管引擎与原生 XML 存档格式，完整保留农耕、NPC 日程与商店、联机小屋与建筑、矿洞战斗、钓鱼采集、社区中心献祭、节日与多人互斥锁机制。
-- 🧠 **零图形/音频系统依赖（`HeadlessNullGL`）**：内置纯 C# 内存 OpenGL 后端，配合 `SDL_VIDEODRIVER=dummy` 与 `SDL_AUDIODRIVER=dummy`，在 Linux 上**无需安装 `Xvfb`、Mesa、EGL 或任何 X11 库**；完整维护内存纹理（含未压缩像素与 DXT 压缩块、`Texture2D.SetData/GetData`）、VBO/IBO 与 Shader/FBO 状态，同时保留 `offscreen` / `xvfb` / `native` 作为可选回退后端。
+- 🧠 **彻底脱离图形界面（`HeadlessNullGL`）**：全平台（Linux / macOS / Windows）均统一内置纯 C# 内存 OpenGL 实现，强制启用无头虚拟驱动，**无需安装任何图形界面、窗口服务或显示系统依赖，开箱即用无需任何图形配置**；完整维护内存纹理（含未压缩像素与 DXT 压缩块、`Texture2D.SetData/GetData`）、VBO/IBO 与 Shader/FBO 状态。
 - 📦 **纯 C# 跨平台单文件直启**：发布为 `linux-x64` / `osx-x64` / `win-x64` 单一独立可执行文件，**零 C/C++ 启动器、零 Shell 脚本依赖**。配置统一归口 `server.json`（首次运行自动生成模板，支持注释与尾随逗号），优先级严格遵循 `server.json < 环境变量 < CLI 参数`。
 - 🧩 **原版 & SMAPI 托管双模式**：
   - 默认 **原版模式**（`mods.enabled: false`）：基于 `Mono.Cecil` 执行零磁盘修改的内存 IL 织入，开销最低、兼容性稳固；
@@ -53,7 +53,7 @@
 
 | 对比维度 | StardewHeadlessServer | 传统桌面 / VNC / Xvfb 挂机 |
 | --- | --- | --- |
-| 图形依赖 | **默认零依赖**（纯 C# `HeadlessNullGL`） | 需完整桌面环境或 `Xvfb` + Mesa/X11 |
+| 图形依赖 | **完全零依赖**（纯 C# `HeadlessNullGL`） | 需完整桌面环境或 `Xvfb` + Mesa/X11 |
 | 音频依赖 | 静音 `DummyAudioEngine` + `dummy` 驱动 | 需 ALSA/PulseAudio 或虚拟声卡 |
 | 部署形态 | **单文件二进制** / 极简 Docker 镜像 | 需手工配置运行脚本与显示会话 |
 | 同机双开测试 | 原生支持（`NullSDKHelper` 隔离） | 容易与 Steam 会话冲突 |
@@ -112,7 +112,7 @@ flowchart LR
 
 ### 方式 B：Docker Compose 一键部署（Linux VPS 推荐）
 
-使用仓库提供的 [`Dockerfile`](Dockerfile)（`linux/amd64`，默认零依赖 `NullGL` + 预装 32 位 `SteamCMD`）与 [`docker-compose.yml`](docker-compose.yml)，所有配置、存档、备份、日志、游戏文件与 Steam 会话均持久化在 `./data`：
+使用仓库提供的 [`Dockerfile`](Dockerfile)（`linux/amd64`，零图形依赖 + 预装 32 位 `SteamCMD`）与 [`docker-compose.yml`](docker-compose.yml)，所有配置、存档、备份、日志、游戏文件与 Steam 会话均持久化在 `./data`：
 
 ```bash
 # 1. 首次交互登录并拉取正版游戏到 ./data/game（凭证持久缓存在 ./data/steam-home）
@@ -202,10 +202,6 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 - SMAPI 模式下 `maxPlayers` 与 `startingCabins` 校验自动放宽至 `64`。
 - **Mod 选型建议**：内容/机制类 Mod（如 Content Patcher、SpaceCore、SVE）需双端版本一致；纯客户端 UI/视觉 Mod（如 UI Info Suite 2、Lookup Anything）请勿放入服务端 `mods/`。大型整合包建议预留 2~4 GB 内存。
 
-### 图形后端选择（Linux 无桌面环境）
-
-默认 `graphicsBackend: "auto"` 在 Linux 下自动启用零依赖 **`nullgl`**（`HeadlessNullGL` + `SDL_VIDEODRIVER=dummy`），无需安装 `xvfb`、`libgl1` 或任何 X11 包。若极少数冷门 Mod 依赖真实 GPU 光栅化 `RenderTarget2D` 回读，可通过 `--graphics-backend offscreen` 或 `--graphics-backend xvfb` 切回软件 OpenGL（需自行安装 Mesa/Xvfb）。
-
 ### 滚动文件日志持久化
 
 默认将运行日志写入 `<saveDir>/logs/`（UTF-8 无 BOM + `AutoFlush`）：
@@ -276,7 +272,6 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
     "timeoutSeconds": 5,
     "includePrerelease": false
   },
-  "graphicsBackend": "auto",
   "verbose": false
 }
 ```
@@ -328,7 +323,6 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 | `updateCheck.repository` | `"Zennho/StardewHeadlessServer"` | GitHub 仓库（`owner/repo`） |
 | `updateCheck.timeoutSeconds` | `5` | 检查更新 HTTP 超时秒数（`1..60`） |
 | `updateCheck.includePrerelease` | `false` | 是否纳入预发布版本 |
-| `graphicsBackend` | `"auto"` | `auto`（Linux 默认 `nullgl`，其他默认 `native`）、`nullgl`、`offscreen`、`xvfb`、`native` |
 | `verbose` | `false` | 是否输出详细调试日志 |
 
 </details>
@@ -338,7 +332,7 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 
 | 类别 | 环境变量 | 对应说明 |
 | --- | --- | --- |
-| 游戏与图形 | `STARDEW_GAME_DIR` / `GRAPHICS_BACKEND` | 游戏程序集目录 / 图形后端（`auto`/`nullgl`/`offscreen`/`xvfb`/`native`） |
+| 游戏目录 | `STARDEW_GAME_DIR` | 正版游戏程序集目录 |
 | SteamCMD | `STEAMCMD_ENABLED` / `STEAMCMD_AUTO_UPDATE` / `STEAMCMD_PATH` / `STEAMCMD_DIR` / `STEAM_INSTALL_DIR` | 自动拉取开关、路径与安装目录 |
 | Steam 凭证 | `STEAM_USERNAME` / `STEAM_PASSWORD` / `STEAM_GUARD_CODE` | 用户名、仅内存读取的密码与一次性验证码 |
 | SMAPI / Mod | `MODS_ENABLED` / `MODS_DIR` / `SMAPI_AUTO_INSTALL` / `SMAPI_VERSION` / `SMAPI_ZIP_PATH` / `SMAPI_DOWNLOAD_URL` / `MODS_SKIP_DRAW` | SMAPI 模式与安装选项 |
@@ -357,7 +351,7 @@ StardewHeadlessServer.slnx
 LICENSE                                 # MIT 开源协议
 README.md / README.en.md                # 简体中文 / English 文档
 server.example.json                     # 参考配置模板
-Dockerfile                              # linux/amd64 极简容器镜像（默认 NullGL + SteamCMD）
+Dockerfile                              # linux/amd64 极简容器镜像（零图形依赖 + SteamCMD）
 docker-compose.yml                      # Docker Compose 一键部署编排
 docker/entrypoint.sh                    # 容器入口脚本（PID 1 优雅停服）
 src/
@@ -367,10 +361,10 @@ src/
 ├── StardewHeadlessServer.Runtime/      # 共享无头运行时（补丁回调、状态机控制器、存档与指令执行）
 ├── StardewHeadlessServer.SmapiToolkitRef/ # SMAPI Toolkit 编译期存根（不分发）
 ├── StardewHeadlessServer.SmapiRef/     # SMAPI 公开 API 编译期存根（不分发）
-├── StardewHeadlessServer.StartupHook/  # DOTNET_STARTUP_HOOKS 早期无头钩子（NullGL + 零弹窗 + NullSDKHelper）
+├── StardewHeadlessServer.StartupHook/  # DOTNET_STARTUP_HOOKS 早期无头钩子（HeadlessNullGL + NullSDKHelper）
 ├── StardewHeadlessServer.Mod/          # 内置 SMAPI 桥接 Mod（Harmony 补丁、事件与控制台融合）
 └── StardewHeadlessServer/              # 纯 C# 单文件入口、Mono.Cecil 内存 IL 织入与 SMAPI 编排器
-tests/StardewHeadlessServer.Tests/      # xUnit 单元测试（55 项）
+tests/StardewHeadlessServer.Tests/      # xUnit 单元测试（51 项）
 docs/                                   # 1.6.15 协议与架构逆向文档
 ```
 
@@ -432,7 +426,7 @@ docs/                                   # 1.6.15 协议与架构逆向文档
 | `2` | `server.json`、环境变量或 CLI 参数校验失败 |
 | `3` | 未找到正版游戏程序集目录（缺少 `Stardew Valley.dll`） |
 | `4` | SteamCMD 拉取或更新失败 |
-| `5` | 图形上下文初始化失败（`NoSuitableGraphicsDeviceException`） |
+| `5` | 无头内存图形后端（`HeadlessNullGL`）初始化失败（如缺少游戏自带 SDL2 原生库） |
 | `6` | SMAPI 安装或完整性校验失败 |
 | `7` | `--check-update` 检查更新失败 |
 
@@ -458,11 +452,6 @@ docs/                                   # 1.6.15 协议与架构逆向文档
 <details>
 <summary><b>为什么朋友连不上我的公网服务器？</b></summary>
 请确认云服务器安全组与系统防火墙放行的是 <b>UDP</b> 端口（默认 <code>24642/udp</code>），且客户端与服务端均为《星露谷物语》<code>1.6.15</code>（启用内容 Mod 时需确保双端版本一致）。
-</details>
-
-<details>
-<summary><b>Linux 下遇到极少数 Mod 依赖 <code>RenderTarget2D</code> 像素回读怎么办？</b></summary>
-默认 <code>HeadlessNullGL</code> 不执行 GPU 光栅化。若遇到此类 Mod，可在 <code>server.json</code> 中将 <code>graphicsBackend</code> 设为 <code>"offscreen"</code> 或 <code>"xvfb"</code>（或传入 <code>--graphics-backend xvfb</code>）并安装对应 Mesa/Xvfb 依赖即可切回软件 OpenGL。
 </details>
 
 ---

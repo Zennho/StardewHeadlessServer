@@ -56,6 +56,5 @@
     "timeoutSeconds": 5,
     "includePrerelease": false
   },
-  "graphicsBackend": "auto",
   "verbose": false
 }
