@@ -1,140 +1,119 @@
-# StardewHeadlessServer — 《星露谷物语》1.6.15 纯 C# 跨平台独立无头服务器
+<div align="center">
 
-本项目是基于正版 `.NET 6.0` 程序集的纯 C# 独立无头宿主，完整复用《星露谷物语》`1.6.15` 原版游戏引擎，提供 **100% 原版完整玩法**（农耕、NPC 日程与商店、建筑与联机小屋、矿洞战斗、钓鱼采集、社区中心献祭、节日、互斥锁与原版 XML 存档）。
+# 🌾 StardewHeadlessServer
 
-启动入口为 **纯 C# 跨平台单文件自包含二进制（零 C/C++ 启动器、零 Shell 脚本依赖）**，支持 **macOS (`osx-x64`) / Linux (`linux-x64`) / Windows (`win-x64`)**，所有运行参数通过 **`server.json` 配置文件**管理：
+**《星露谷物语》1.6.15 纯 C# 跨平台独立无头专用服务器**
 
-- **单二进制直启**：双击或直接运行 `stardew-headless`（Windows 为 `stardew-headless.exe`），自动读取同目录 `server.json`；若不存在会自动生成默认模板。
-- **零弹窗、零 GPU 渲染、零音频/图形系统库依赖**：启动最早期设置 `SDL_AUDIODRIVER=dummy`（macOS 同步设置 `SDL_HINT_MAC_BACKGROUND_APP=1`），禁用 `Sdl+Window.Show` 并覆写 `BeginDraw() => false`。Linux 下默认启用纯 C# 内存 OpenGL 后端（`HeadlessNullGL` + `SDL_VIDEODRIVER=dummy`），无需安装 `Xvfb`、Mesa、EGL 或任何 X11 库（同时支持通过 `graphicsBackend` 切回 `offscreen`/`xvfb`/`native`）。
-- **与 Steam 客户端完全隔离**：注入 `NullSDKHelper`，可与 Steam 正版客户端同机双开直连 `127.0.0.1`。
-- **跨平台自动探测游戏目录**：支持 `server.json` 的 `gameDir` 字段、环境变量 `STARDEW_GAME_DIR`、Steam `libraryfolders.vdf` 解析及 macOS/Linux/Windows 默认路径。
-- **独立存档目录隔离与长期运维**：XML 存档位于 `<saveDir>/Saves`，支持每日自动 ZIP 备份与轮转清理（`<saveDir>/backups`）、管理员（`admins.json`）、白名单（`whitelist.json`）、封禁/解封、主农舍升级及 `NamingMenu`/`QuestionEvent` 防卡死兜底。
+*零弹窗 · 零 Xvfb/Mesa 图形依赖 · 单文件直启 · 原版 / SMAPI 双模式 · 内置 SteamCMD & Docker 部署*
 
-> 协议与架构逆向文档位于 [`docs/`](docs/)。
+[![Release](https://img.shields.io/github/v/release/Zennho/StardewHeadlessServer?style=flat-square&color=2ea44f&label=Release)](https://github.com/Zennho/StardewHeadlessServer/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](LICENSE)
+[![.NET 6.0](https://img.shields.io/badge/.NET-6.0-512BD4?style=flat-square&logo=dotnet&logoColor=white)](https://dotnet.microsoft.com/)
+[![Stardew Valley](https://img.shields.io/badge/Stardew%20Valley-1.6.15-f4a261?style=flat-square)](https://www.stardewvalley.net/)
+[![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS%20%7C%20Windows-informational?style=flat-square)](https://github.com/Zennho/StardewHeadlessServer/releases)
+[![Docker](https://img.shields.io/badge/Docker-linux%2Famd64-2496ED?style=flat-square&logo=docker&logoColor=white)](Dockerfile)
+[![Zero Xvfb](https://img.shields.io/badge/HeadlessNullGL-No%20Xvfb%20%2F%20Mesa-success?style=flat-square)](#核心特点)
 
-## 目录结构
+**简体中文** · [English](README.en.md)
 
-```text
-StardewHeadlessServer.slnx
-server.example.json                     # 参考配置模板
-Dockerfile                              # linux/amd64 极简无头容器（默认 NullGL，零 Xvfb/Mesa/X11 + 预装 SteamCMD）
-docker-compose.yml                      # Docker Compose 一键部署编排
-docker/
-└── entrypoint.sh                       # 容器入口（持久化 Steam 会话并 exec 托管 PID 1，无需启动 Xvfb）
-src/
-├── StardewGameReferences.props         # 公共正版游戏程序集编译期引用配置
-├── StardewHeadlessServer.Core/         # 纯逻辑核心（配置、SteamCMD/SMAPI 安装器、管理员/白名单、备份、指令解析）
-├── StardewHeadlessServer.Runtime/      # 共享无头运行时（补丁回调、状态机控制器、存档与指令执行）
-├── StardewHeadlessServer.SmapiToolkitRef/ # SMAPI Toolkit 接口编译期存根（不分发）
-├── StardewHeadlessServer.SmapiRef/     # SMAPI 公开 API 编译期存根（不分发）
-├── StardewHeadlessServer.StartupHook/  # DOTNET_STARTUP_HOOKS 早期无头钩子（零弹窗 + NullSDKHelper）
-├── StardewHeadlessServer.Mod/          # 内置 SMAPI 桥接 Mod（Harmony 补丁、事件与控制台融合）
-└── StardewHeadlessServer/              # 纯 C# 单文件入口、原版内存 IL 织入与 SMAPI 子进程编排器
-tests/
-└── StardewHeadlessServer.Tests/        # xUnit 单元测试
-docs/                                   # 1.6.15 协议与架构逆向文档
+[核心特点](#核心特点) · [方案对比](#方案对比) · [架构总览](#双模式架构总览) · [快速开始](#快速开始) · [玩家连服](#玩家如何连接服务器) · [SMAPI / Mod](#smapi-与-mod-支持可选双模式) · [配置说明](#serverjson-配置环境变量与-cli-参数) · [指令大全](#游戏内--指令与终端控制台) · [FAQ](#常见问题faq) · [开源协议](#开源协议)
+
+</div>
+
+---
+
+**StardewHeadlessServer** 是基于正版 `.NET 6.0` 程序集的纯 C# 独立无头宿主，直接驱动《星露谷物语》`1.6.15` 原版游戏引擎，让你可以在 Linux VPS、NAS、Docker 容器或个人电脑上长期无人值守地运行多人联机农场。
+
+> **免责声明**：本仓库不包含任何正版游戏的 `.dll`、`.dylib`、`.so`、`.xnb` 资产或反编译源码。请确保你已合法购买正版《星露谷物语》。
+
+---
+
+## 核心特点
+
+- 🎮 **100% 原版完整玩法**：直接复用正版 `1.6.15` 托管引擎与原生 XML 存档格式，完整保留农耕、NPC 日程与商店、联机小屋与建筑、矿洞战斗、钓鱼采集、社区中心献祭、节日与多人互斥锁机制。
+- 🧠 **零图形/音频系统依赖（`HeadlessNullGL`）**：内置纯 C# 内存 OpenGL 后端，配合 `SDL_VIDEODRIVER=dummy` 与 `SDL_AUDIODRIVER=dummy`，在 Linux 上**无需安装 `Xvfb`、Mesa、EGL 或任何 X11 库**；完整维护内存纹理（含未压缩像素与 DXT 压缩块、`Texture2D.SetData/GetData`）、VBO/IBO 与 Shader/FBO 状态，同时保留 `offscreen` / `xvfb` / `native` 作为可选回退后端。
+- 📦 **纯 C# 跨平台单文件直启**：发布为 `linux-x64` / `osx-x64` / `win-x64` 单一独立可执行文件，**零 C/C++ 启动器、零 Shell 脚本依赖**。配置统一归口 `server.json`（首次运行自动生成模板，支持注释与尾随逗号），优先级严格遵循 `server.json < 环境变量 < CLI 参数`。
+- 🧩 **原版 & SMAPI 托管双模式**：
+  - 默认 **原版模式**（`mods.enabled: false`）：基于 `Mono.Cecil` 执行零磁盘修改的内存 IL 织入，开销最低、兼容性稳固；
+  - 可选 **SMAPI 托管模式**（`mods.enabled: true` / `--mods`）：自动下载并静默安装 SMAPI（支持离线包与自定义镜像），通过 `DOTNET_STARTUP_HOOKS` + 内置桥接 Mod 保持零弹窗与 `NullSDKHelper`；SteamCMD 更新游戏后自动同步 `StardewModdingAPI.deps.json`；支持 `modFarmId` 扩展/Mod 农场，人数与联机小屋上限自动放宽至 `64`。
+- 🚀 **内置 SteamCMD & 极简 Docker 部署**：无需桌面版 Steam 客户端，支持 `--install-game` / `--update-game` / `steamCmd.autoUpdateOnStart`，密码与 Steam Guard 验证码仅在内存读取或交互输入，绝不落盘；提供极简 `linux/amd64` 容器镜像与 `docker-compose.yml`，`exec` 托管 PID 1 实现优雅存盘停服。
+- 🔄 **同机双开隔离**：注入 `NullSDKHelper`，与本机 Steam 客户端完全隔离，可直接双开连入 `127.0.0.1` 联调或游玩。
+- 🛡️ **生产级运维治理**：
+  - **独立存档与自动备份**：隔离存储至 `<saveDir>/Saves`，支持每日自动 ZIP 压缩备份与轮转清理（`<saveDir>/backups`）；
+  - **跨平台滚动文件日志**：默认写入 `<saveDir>/logs/`（UTF-8 无 BOM + `AutoFlush`），支持按天 + 按体积分卷、同日重启续写与按份数自动清理，原版/父进程 `server-*.log` 与 SMAPI 子进程 `smapi-*.log` 前缀隔离；
+  - **启动后台自动检查更新**：默认后台非阻塞检查 GitHub Releases（REST API 主通道 + `/releases/latest` HTTP 302 抗限流兜底 + SemVer 2.0.0），发现新版本时在终端、日志文件及管理员 `!status` 中提示，绝不阻塞或中断开服；
+  - **权限与防卡死**：持久化管理员（`admins.json`）、白名单（`whitelist.json`）、封禁/解封、`!sleep` 无痛全员过夜、`!buildcabin` / `!upgradehouse`，以及 `NamingMenu`、`QuestionEvent`、卡死事件自动兜底；
+  - **多语言自适应聊天回复**：自动跟随每个玩家客户端的 `LanguageCode` 下发中文/英文文案与匹配字体（彻底修复中文被英文点阵字体渲染成 `※` 方框的问题），统一「标题 + `- ` 条目」区块排版并显示本地化地点名。
+
+---
+
+## 方案对比
+
+| 对比维度 | StardewHeadlessServer | 传统桌面 / VNC / Xvfb 挂机 |
+| --- | --- | --- |
+| 图形依赖 | **默认零依赖**（纯 C# `HeadlessNullGL`） | 需完整桌面环境或 `Xvfb` + Mesa/X11 |
+| 音频依赖 | 静音 `DummyAudioEngine` + `dummy` 驱动 | 需 ALSA/PulseAudio 或虚拟声卡 |
+| 部署形态 | **单文件二进制** / 极简 Docker 镜像 | 需手工配置运行脚本与显示会话 |
+| 同机双开测试 | 原生支持（`NullSDKHelper` 隔离） | 容易与 Steam 会话冲突 |
+| Mod / SMAPI | 原版 / SMAPI 一键双模式 + 自动装 SMAPI | 需手动安装配置与维护窗口 |
+| 运维能力 | 滚动日志、自动 ZIP 备份、白名单、更新检测、`!sleep`、优雅停服 | 依赖第三方插件或手工操作 |
+
+---
+
+## 双模式架构总览
+
+```mermaid
+flowchart LR
+    CLI["单文件入口 stardew-headless"] --> CFG["配置合并 (JSON < Env < CLI)"]
+    CFG --> LOG["滚动文件日志 (server-*.log)"]
+    CFG --> UPD["后台更新检查 (API + 302 兜底)"]
+    CFG --> PREP["SteamCMD / SMAPI 自动准备"]
+    PREP -->|"mods.enabled = false"| VANILLA["原版无头模式 (Mono.Cecil 内存 IL 织入)"]
+    PREP -->|"mods.enabled = true"| SMAPI["SMAPI 托管模式 (DOTNET_STARTUP_HOOKS + 桥接 Mod)"]
+    VANILLA --> GL["HeadlessNullGL (零依赖内存 OpenGL)"]
+    SMAPI --> GL2["StartupHook + HeadlessNullGL + Harmony"]
+    GL --> NET["原版 Lidgren UDP 服务器 (默认端口 24642)"]
+    GL2 --> NET
+    SMAPI --> SLOG["子进程日志 (smapi-*.log)"]
 ```
 
-## 快速构建与发布（三平台单文件）
+---
 
-> 项目通过 MSBuild 自动探测本机正版游戏目录；若安装在非默认位置，可通过 `-p:StardewGameDir="<游戏目录>"` 或环境变量 `STARDEW_GAME_DIR` 指定。
+## 快速开始
 
-### macOS (`osx-x64`)
+### 方式 A：下载预编译单文件直启（推荐）
 
-```bash
-dotnet publish src/StardewHeadlessServer/StardewHeadlessServer.csproj -c Release -r osx-x64 -o dist/osx-x64
-```
+前往 [GitHub Releases](https://github.com/Zennho/StardewHeadlessServer/releases) 下载对应平台发行包并解压：
 
-### Linux (`linux-x64`)
-
-```bash
-dotnet publish src/StardewHeadlessServer/StardewHeadlessServer.csproj -c Release -r linux-x64 -o dist/linux-x64
-```
-
-### Windows (`win-x64`)
+- `stardew-headless-*-linux-x64.tar.gz` — Linux (`x64`)
+- `stardew-headless-*-osx-x64.tar.gz` — macOS (`x64`)
+- `stardew-headless-*-win-x64.zip` — Windows (`x64`)
+- `stardew-headless-*-docker.tar.gz` — Docker Compose 部署套件
 
 ```bash
-dotnet publish src/StardewHeadlessServer/StardewHeadlessServer.csproj -c Release -r win-x64 -o dist/win-x64
-```
+# 1. 查看当前版本与检查是否有更新（可选）
+./stardew-headless --version
+./stardew-headless --check-update
 
-每个输出目录下仅包含单个独立可执行文件（`stardew-headless` 或 `stardew-headless.exe`），MSBuild `VerifyNoGameAssetsPublished` 目标会在发布后自动校验零正版游戏 DLL 泄漏。
-
-### 运行单元测试
-
-```bash
-dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
-```
-
-## 直接启动（无需任何脚本）
-
-```bash
-# 1. 可选：仅生成默认 server.json 后退出，便于提前修改
+# 2. 生成默认 server.json（可选，直接启动时若不存在也会自动生成）
 ./stardew-headless --init-config
 
-# 2. 直接启动（自动读取可执行文件同目录下的 server.json；不存在时会自动生成）
-./stardew-headless
-
-# 3. 也可以指定其他配置文件
-./stardew-headless /path/to/my-server.json
-# 或
-./stardew-headless -c /path/to/my-server.json
-```
-
-Windows 下直接双击 `stardew-headless.exe` 或在终端执行 `.\stardew-headless.exe` 即可。
-
-> **Linux 无桌面服务器提示**：默认 `graphicsBackend: "auto"` 在 Linux 下自动启用零依赖纯 C# 内存 OpenGL 后端（`HeadlessNullGL` + `SDL_VIDEODRIVER=dummy`），**无需安装 `xvfb`、`libgl1`、`libegl1` 或任何 X11 包**即可直接运行 `./stardew-headless`（完整支持原版与 SMAPI 模式及 `Texture2D.GetData` 像素读写）。若遇到极少数依赖 GPU 光栅化 `RenderTarget2D` 回读的冷门 Mod，可通过 `--graphics-backend offscreen` 或 `--graphics-backend xvfb` 切回真实软件 OpenGL（需自行安装 Mesa/Xvfb）。也推荐直接使用下文 **Docker 一键部署**。
-
-## 无 Steam 客户端部署（内置 SteamCMD 自动拉取/更新）
-
-无需在服务器上安装桌面版 Steam 客户端，程序内置跨平台 `SteamCMD` 引导与拉取功能（AppID `413150`；因正版游戏版权要求，首次初始化仍需使用已购正版的 Steam 账号登录一次，之后凭证会由 `SteamCMD` 缓存复用）：
-
-```bash
-# 1. 仅拉取/校验正版游戏文件到 ./game 后退出（首次交互终端输入密码与 Steam Guard 验证码）
+# 3. 若本机未安装游戏，可通过内置 SteamCMD 一次交互登录拉取正版文件至 ./game
 ./stardew-headless --install-game --steam-user "你的Steam用户名"
 
-# 2. 启动服务器（自动优先使用 ./game 中的正版文件）
+# 4. 启动服务器（自动探测 ./game 或本机 Steam 库）
 ./stardew-headless
-
-# 3. 后续游戏更新时，可在启动前强制校验更新
-./stardew-headless --update-game
 ```
 
-也可以直接在 `server.json` 中启用 `steamCmd` 自动管理：
+> 也可指定自定义配置文件：`./stardew-headless /path/to/my-server.json` 或 `./stardew-headless -c /path/to/my-server.json`。  
+> Windows 下直接双击 `stardew-headless.exe` 或在终端执行 `.\stardew-headless.exe`。
 
-- `steamCmd.enabled`：设为 `true` 时，若检测不到游戏目录将自动拉取；
-- `steamCmd.autoUpdateOnStart`：设为 `true` 时每次启动自动检查更新；
-- `steamCmd.autoBootstrap`：本机未安装 `steamcmd` 时自动从 Valve 官方地址下载解压至 `toolDir`（默认 `./steamcmd`）；
-- `steamCmd.installDir`：游戏拉取目录（默认 `./game`）；
-- `steamCmd.username`：正版 Steam 用户名（也可通过 `STEAM_USERNAME` 传入；**密码与一次性验证码仅可通过环境变量 `STEAM_PASSWORD` / `STEAM_GUARD_CODE` 或终端交互传入，绝不写入配置文件或日志**）。
+### 方式 B：Docker Compose 一键部署（Linux VPS 推荐）
 
-## SMAPI 与 Mod 支持（可选双模式）
-
-默认情况下 `mods.enabled: false`，保持纯原版内存织入无头模式（零回归、最低内存占用）。开启 `mods.enabled: true`（或传入 `--mods`）后，程序自动切换为 **SMAPI 编排模式**：通过 `.NET 6` 原生 `DOTNET_STARTUP_HOOKS` 保留早期零弹窗与 `NullSDKHelper` 同机双开隔离，并自动释放内置桥接 Mod，将全部服主指令无缝注册到 SMAPI 控制台。
-
-### 快速启用步骤
+使用仓库提供的 [`Dockerfile`](Dockerfile)（`linux/amd64`，默认零依赖 `NullGL` + 预装 32 位 `SteamCMD`）与 [`docker-compose.yml`](docker-compose.yml)，所有配置、存档、备份、日志、游戏文件与 Steam 会话均持久化在 `./data`：
 
 ```bash
-# 1. 自动下载并静默安装 SMAPI（也可通过 --smapi-zip 指定本地离线安装包）
-./stardew-headless --install-smapi
-
-# 2. 将服务端兼容 Mod 解压到 ./mods（纯 UI/视觉客户端 Mod 勿放入服务端）
-
-# 3. 启用 SMAPI 模式启动（或将 server.json 的 mods.enabled 设为 true）
-./stardew-headless --mods
-```
-
-- **离线/镜像支持**：支持 `mods.smapiZipPath`（本地 ZIP 或 `install.dat`）和 `mods.smapiDownloadUrl`（自定义镜像 URL）。
-- **SteamCMD 联动**：使用 `--update-game` 更新正版游戏后，会自动同步修复 `StardewModdingAPI.deps.json`。
-- **1.6 扩展与 Mod 农场**：通过 `modFarmId`（如 `"MeadowlandsFarm"` 或 SVE 自定义农场 ID）创建对应农场。
-- **扩容 Mod 兼容**：SMAPI 模式下 `maxPlayers` 与 `startingCabins` 校验自动放宽至 `64`。
-- **运维提示**：内容类 Mod（Content Patcher、SpaceCore、SVE 等）需双端版本一致；纯客户端 UI Mod（UI Info Suite 2、Lookup Anything 等）请勿放入服务端 `mods/`。大型整合包建议预留 2~4 GB 内存。
-
-## Docker 一键部署（Linux VPS 推荐）
-
-仓库提供开箱即用的 [`Dockerfile`](Dockerfile)（`linux/amd64`，默认启用零依赖 `NullGL` 后端，不含 Xvfb/Mesa/X11，仅含精简运行库与 32 位 `SteamCMD`）与 [`docker-compose.yml`](docker-compose.yml)，所有配置、存档、备份、游戏文件与 Steam 会话均持久化在 `./data` 卷中：
-
-```bash
-# 1. 首次交互登录并拉取正版游戏到 ./data/game（凭证缓存于 ./data/steam-home）
+# 1. 首次交互登录并拉取正版游戏到 ./data/game（凭证持久缓存在 ./data/steam-home）
 docker compose run --rm stardew-server --install-game
 
 # 2. （可选）安装 SMAPI 并将服务端 Mod 放入 ./data/mods，同时在 docker-compose.yml 设 MODS_ENABLED: "true"
@@ -143,18 +122,105 @@ docker compose run --rm stardew-server --install-smapi
 # 3. 后台启动服务器（UDP 24642）
 docker compose up -d
 
-# 4. 接入控制台输入命令（Ctrl+P 再 Ctrl+Q 脱离，不停止容器）
+# 4. 接入控制台输入管理指令（Ctrl+P 再 Ctrl+Q 脱离，不停止容器）
 docker attach stardew-headless
 
 # 5. 优雅存盘停服（SIGTERM 直达 PID 1，标准退出码 0）
 docker compose stop
 ```
 
-> 本地开发验证时，先发布 `dist/linux-x64/stardew-headless`，再将 `docker-compose.yml` 中的 `target` 改为 `from-local`（或直接运行 `docker build --platform linux/amd64 --target from-local -t stardew-headless:local .`）。
+> 本地开发验证时，先发布 `dist/linux-x64/stardew-headless`，再将 `docker-compose.yml` 中的 `target` 改为 `from-local`（或执行 `docker build --platform linux/amd64 --target from-local -t stardew-headless:local .`）。
 
-## `server.json` 配置文件说明
+### 方式 C：从源码编译与运行测试
 
-参考模板见 [`server.example.json`](server.example.json)（支持 JSON 注释与尾随逗号）：
+> MSBuild 会自动探测本机正版游戏目录；若安装在非默认路径，请通过 `-p:StardewGameDir="<游戏目录>"` 或环境变量 `STARDEW_GAME_DIR` 指定。
+
+```bash
+# macOS (osx-x64)
+dotnet publish src/StardewHeadlessServer/StardewHeadlessServer.csproj -c Release -r osx-x64 -o dist/osx-x64
+
+# Linux (linux-x64)
+dotnet publish src/StardewHeadlessServer/StardewHeadlessServer.csproj -c Release -r linux-x64 -o dist/linux-x64
+
+# Windows (win-x64)
+dotnet publish src/StardewHeadlessServer/StardewHeadlessServer.csproj -c Release -r win-x64 -o dist/win-x64
+
+# 运行单元测试
+dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj -c Release
+```
+
+每个输出目录仅包含单个独立可执行文件，发布后 MSBuild 目标 `VerifyNoGameAssetsPublished` 会自动校验零正版游戏与 SMAPI/Harmony DLL 泄漏。
+
+---
+
+## 玩家如何连接服务器
+
+1. 启动正版《星露谷物语》客户端（`1.6.15`；若服务器启用了内容类 Mod，需保持双端 Mod 版本一致）。
+2. 进入主菜单 → **合作（Co-op）** → **加入局域网游戏（Join LAN Game）**。
+3. 输入服务器地址：`服务器公网IP:24642`（若使用默认端口 `24642` 可直接填 IP；同机双开测试填写 `127.0.0.1`）。
+4. 选择或创建联机农夫角色即可进服。
+
+> [!IMPORTANT]
+> 云服务器安全组、路由器端口转发及本机防火墙必须放行 **UDP** 协议的 `24642` 端口（或你自定义的 `port`），**不是 TCP**。
+
+---
+
+## 核心进阶功能
+
+### 内置 SteamCMD 无桌面拉取/更新
+
+无需安装桌面 Steam 客户端，程序内置跨平台 `SteamCMD` 引导与拉取（AppID `413150`）：
+
+```bash
+# 仅拉取/校验游戏文件到 ./game 后退出
+./stardew-headless --install-game --steam-user "你的Steam用户名"
+
+# 启动前强制检查并更新游戏文件（SMAPI 模式下更新后会自动同步 StardewModdingAPI.deps.json）
+./stardew-headless --update-game
+```
+
+> **安全说明**：Steam 密码与 Steam Guard 验证码仅支持交互输入或通过内存环境变量 `STEAM_PASSWORD` / `STEAM_GUARD_CODE` 传入，绝不写入配置文件或日志文件。
+
+### SMAPI 与 Mod 支持（可选双模式）
+
+默认 `mods.enabled: false`（纯原版模式）。开启 `mods.enabled: true` 或传入 `--mods` 后切换为 SMAPI 托管模式：
+
+```bash
+# 1. 自动下载并静默安装 SMAPI（可用 --smapi-zip 指定本地离线安装包）
+./stardew-headless --install-smapi
+
+# 2. 将服务端兼容 Mod 解压到 ./mods
+
+# 3. 以 SMAPI 模式启动
+./stardew-headless --mods
+```
+
+- 支持离线安装包 `mods.smapiZipPath` 与自定义下载镜像 `mods.smapiDownloadUrl`。
+- 支持 1.6 扩展及 Mod 自定义农场：`modFarmId`（例如 `"MeadowlandsFarm"` 或 SVE 农场 ID）。
+- SMAPI 模式下 `maxPlayers` 与 `startingCabins` 校验自动放宽至 `64`。
+- **Mod 选型建议**：内容/机制类 Mod（如 Content Patcher、SpaceCore、SVE）需双端版本一致；纯客户端 UI/视觉 Mod（如 UI Info Suite 2、Lookup Anything）请勿放入服务端 `mods/`。大型整合包建议预留 2~4 GB 内存。
+
+### 图形后端选择（Linux 无桌面环境）
+
+默认 `graphicsBackend: "auto"` 在 Linux 下自动启用零依赖 **`nullgl`**（`HeadlessNullGL` + `SDL_VIDEODRIVER=dummy`），无需安装 `xvfb`、`libgl1` 或任何 X11 包。若极少数冷门 Mod 依赖真实 GPU 光栅化 `RenderTarget2D` 回读，可通过 `--graphics-backend offscreen` 或 `--graphics-backend xvfb` 切回软件 OpenGL（需自行安装 Mesa/Xvfb）。
+
+### 滚动文件日志持久化
+
+默认将运行日志写入 `<saveDir>/logs/`（UTF-8 无 BOM + `AutoFlush`）：
+- 原版模式及 SMAPI 父进程编排器写入 `server-yyyyMMdd.log`；
+- SMAPI 子进程桥接 Mod 写入 `smapi-yyyyMMdd.log`（前缀隔离，避免跨进程写入竞争）；
+- 自动按天滚动、超体积分卷（`.1.log`、`.2.log`...）、同日重启续写与按份数清理旧日志；
+- 可通过 `logging.enabled: false`、`LOG_TO_FILE=false` 或 `--no-log-file` 关闭。
+
+### 启动自动检查更新
+
+正常启动（非 `--install-game` / `--install-smapi`）时默认在**后台非阻塞**检测 GitHub Releases 新版本（REST API 主通道 + `/releases/latest` 302 重定向抗限流兜底），发现新版本时在终端、日志文件及管理员 `!status` 中提示；网络异常、超时或限流不会影响开服。可使用 `--check-update` 立即检查，或通过 `--no-update-check` / `UPDATE_CHECK_ENABLED=false` 关闭。
+
+---
+
+## `server.json` 配置、环境变量与 CLI 参数
+
+完整参考模板见 [`server.example.json`](server.example.json)（支持 JSON 注释与尾随逗号），配置优先级：`server.json` < **环境变量** < **CLI 参数**。
 
 ```json
 {
@@ -170,15 +236,8 @@ docker compose stop
   "saveName": null,
   "maxPlayers": 8,
   "maxBackups": 28,
-  "admins": {
-    "ids": [],
-    "names": ["你的角色名"]
-  },
-  "whitelist": {
-    "enabled": null,
-    "ids": [],
-    "names": []
-  },
+  "admins": { "ids": [], "names": [] },
+  "whitelist": { "enabled": null, "ids": [], "names": [] },
   "steamCmd": {
     "enabled": false,
     "autoUpdateOnStart": false,
@@ -220,18 +279,21 @@ docker compose stop
 }
 ```
 
+<details>
+<summary><b>展开查看全部 `server.json` 字段说明</b></summary>
+
 | 字段 | 默认值 | 说明 |
 | --- | --- | --- |
-| `gameDir` | `""`（自动探测） | 正版游戏目录（留空则依次读取 `STARDEW_GAME_DIR`、Steam `libraryfolders.vdf` 与平台默认路径） |
+| `gameDir` | `""`（自动探测） | 正版游戏目录（留空依次读取 `./game`、`STARDEW_GAME_DIR`、Steam `libraryfolders.vdf` 与平台默认路径） |
 | `port` | `24642` | Lidgren UDP 监听端口（`1..65535`） |
-| `farmName` | `"Stardew"` | 农场名称（自动匹配该农场最新存档，否则创世） |
-| `hostName` | `"ServerHost"` | 隐藏虚拟主机名称 |
+| `farmName` | `"Stardew"` | 农场名称（匹配既有存档最新目录，否则创世） |
+| `hostName` | `"ServerHost"` | 隐藏虚拟专用主机角色名 |
 | `farmType` | `0` | 农场类型（`0`=标准, `1`=河边, `2`=森林, `3`=山顶, `4`=荒野, `5`=四角, `6`=海滩） |
-| `modFarmId` | `null` | 可选：1.6 扩展或 Mod 自定义农场 ID（如 `"MeadowlandsFarm"`），优先级高于 `farmType` |
+| `modFarmId` | `null` | 1.6 扩展或 Mod 自定义农场 ID（如 `"MeadowlandsFarm"`），优先级高于 `farmType` |
 | `startingCabins` | `3` | 起始/最少联机小屋数量（原版 `1..7`，SMAPI 模式 `1..64`） |
 | `cabinsSeparate` | `false` | 是否将联机小屋分散放置 |
-| `saveDir` | `"./saves"` | 独立存档与配置根目录（相对路径基于配置文件所在目录解析） |
-| `saveName` | `null` | 可选：指定要加载的存档目录名（精确或前缀匹配） |
+| `saveDir` | `"./saves"` | 独立存档与配置根目录（相对路径基于配置文件目录解析） |
+| `saveName` | `null` | 指定要加载的存档目录名（精确或前缀匹配） |
 | `maxPlayers` | `8` | 最大在线玩家数（原版 `2..16`，SMAPI 模式 `2..64`） |
 | `maxBackups` | `28` | 每日自动存档 ZIP 备份保留份数（`0..365`，`0` 关闭自动备份） |
 | `admins.ids` / `admins.names` | `[]` | 预设管理员 64 位 ID / 角色名（角色名首次进服自动绑定 ID 到 `admins.json`） |
@@ -240,81 +302,190 @@ docker compose stop
 | `steamCmd.enabled` | `false` | 缺失游戏目录时是否自动调用 SteamCMD 拉取 |
 | `steamCmd.autoUpdateOnStart` | `false` | 启用 SteamCMD 时是否在每次启动检查游戏更新 |
 | `steamCmd.autoBootstrap` | `true` | 本机缺失 `steamcmd` 时是否自动从 Valve 官方地址下载 |
-| `steamCmd.executablePath` | `""` | 可选：显式指定 `steamcmd` 可执行文件路径或命令名 |
-| `steamCmd.toolDir` / `installDir` | `"./steamcmd"` / `"./game"` | 自动引导 `steamcmd` 与游戏安装目录（相对配置文件解析） |
+| `steamCmd.executablePath` | `""` | 显式指定 `steamcmd` 可执行文件路径或命令名 |
+| `steamCmd.toolDir` / `installDir` | `"./steamcmd"` / `"./game"` | 自动引导 `steamcmd` 与游戏安装目录 |
 | `steamCmd.appId` | `413150` | Steam AppID（正版《星露谷物语》为 `413150`） |
 | `steamCmd.username` | `""` | Steam 用户名（也可使用 `STEAM_USERNAME`） |
 | `steamCmd.validate` | `true` | 拉取/更新时是否执行完整性校验 |
 | `steamCmd.platform` | `"auto"` | 目标平台（`auto` / `linux` / `windows` / `macos` / `native`） |
-| `mods.enabled` | `false` | 是否启用 SMAPI 托管模式（默认关闭，纯原版无头直启） |
-| `mods.modsDir` | `"./mods"` | 第三方 Mod 存放目录（相对配置文件解析） |
+| `mods.enabled` | `false` | 是否启用 SMAPI 托管模式 |
+| `mods.modsDir` | `"./mods"` | 第三方 Mod 存放目录 |
 | `mods.autoInstallSmapi` | `true` | 缺失 SMAPI 时是否自动下载并静默安装 |
 | `mods.smapiVersion` | `"latest"` | SMAPI 版本（`"latest"` 或指定版本号如 `"4.5.2"`） |
-| `mods.smapiZipPath` | `""` | 可选：本地离线 SMAPI installer ZIP（或 `install.dat`）路径 |
-| `mods.smapiDownloadUrl` | `""` | 可选：自定义 SMAPI 安装包下载镜像或直链 |
-| `mods.skipDraw` | `true` | 是否跳过绘制（`BeginDraw() => false`），遇依赖 `Rendered` 事件的 Mod 可设为 `false` |
+| `mods.smapiZipPath` | `""` | 本地离线 SMAPI installer ZIP（或 `install.dat`）路径 |
+| `mods.smapiDownloadUrl` | `""` | 自定义 SMAPI 下载镜像或直链 |
+| `mods.skipDraw` | `true` | 是否跳过绘制（`BeginDraw() => false`） |
 | `mods.installConsoleCommandsMod` | `true` | 安装 SMAPI 时是否自动补充 `ConsoleCommands` Mod 至 `modsDir` |
 | `mods.allowMenus` | `[]` | 允许在虚拟主机上保留、不被自动关闭的 Mod 菜单类型名 |
 | `mods.extraSmapiArgs` | `[]` | 透传给 `StardewModdingAPI` 的额外命令行参数 |
-| `logging.enabled` | `true` | 是否启用持久化滚动文件日志（UTF-8 无 BOM，实时刷盘） |
-| `logging.dir` | `""`（默认 `<saveDir>/logs`） | 日志文件目录（相对路径基于配置文件所在目录解析）；支持 `LOG_DIR` 与 `--log-dir` |
-| `logging.maxFileSizeMb` | `20` | 单个日志文件最大体积（MB，`0..1024`，`0` 表示仅按天滚动）；支持 `LOG_MAX_SIZE_MB` |
-| `logging.maxFiles` | `30` | 保留的历史日志文件上限（`0..365`，`0` 表示不自动清理）；支持 `LOG_MAX_FILES` |
-| `updateCheck.enabled` | `true` | 启动时是否在后台非阻塞检查 GitHub Releases 新版本（可用 `--no-update-check` 或 `UPDATE_CHECK_ENABLED=false` 关闭） |
-| `updateCheck.repository` | `"Zennho/StardewHeadlessServer"` | 检查更新的 GitHub 仓库（`owner/repo`）；支持 `UPDATE_CHECK_REPO` |
-| `updateCheck.timeoutSeconds` | `5` | 更新检查 HTTP 超时秒数（`1..60`）；支持 `UPDATE_CHECK_TIMEOUT_SECONDS` |
-| `updateCheck.includePrerelease` | `false` | 是否将预发布版本纳入检查；支持 `UPDATE_CHECK_PRERELEASE` |
-| `graphicsBackend` | `"auto"` | 图形后端：`auto`（Linux 默认 `nullgl`，macOS/Windows 默认 `native`）、`nullgl`（纯 C# 内存 OpenGL，零图形库依赖）、`offscreen`、`xvfb`、`native`；支持 `GRAPHICS_BACKEND` 与 `--graphics-backend` |
+| `logging.enabled` | `true` | 是否启用持久化滚动文件日志 |
+| `logging.dir` | `""`（`<saveDir>/logs`） | 日志文件目录（相对路径基于配置文件目录解析） |
+| `logging.maxFileSizeMb` | `20` | 单个日志文件最大 MB（`0..1024`，`0` 仅按天滚动） |
+| `logging.maxFiles` | `30` | 保留的历史日志文件上限（`0..365`，`0` 不自动清理） |
+| `updateCheck.enabled` | `true` | 启动时是否后台非阻塞检查更新 |
+| `updateCheck.repository` | `"Zennho/StardewHeadlessServer"` | GitHub 仓库（`owner/repo`） |
+| `updateCheck.timeoutSeconds` | `5` | 检查更新 HTTP 超时秒数（`1..60`） |
+| `updateCheck.includePrerelease` | `false` | 是否纳入预发布版本 |
+| `graphicsBackend` | `"auto"` | `auto`（Linux 默认 `nullgl`，其他默认 `native`）、`nullgl`、`offscreen`、`xvfb`、`native` |
 | `verbose` | `false` | 是否输出详细调试日志 |
 
-> **日志持久化说明**：默认将日志写入 `<saveDir>/logs/`。原版模式及 SMAPI 父进程编排器写入 `server-yyyyMMdd.log`，SMAPI 子进程桥接 Mod 写入 `smapi-yyyyMMdd.log`（前缀隔离，避免跨进程写入冲突）。支持按天滚动、超体积自动分卷（`.1.log`、`.2.log`...）、同日重启续写与按份数自动清理旧日志；也可通过 `LOG_TO_FILE=false` 或 `--no-log-file` 关闭。
+</details>
 
-> **自动检查更新说明**：正常启动时默认在后台非阻塞请求 GitHub Releases API（匿名限流或失败时自动回退 `/releases/latest` 302 重定向检测），发现新版本时会在终端、日志文件及管理员 `!status` 中提示；也可执行 `./stardew-headless --check-update` 立即检查更新，或执行 `./stardew-headless --version` 查看当前版本号。网络失败不会阻塞或中断开服。
+<details>
+<summary><b>展开查看常用环境变量与 CLI 参数</b></summary>
 
-> 仍保留可选 CLI 覆盖参数（如 `--port`、`--game-dir`、`--save-dir`、`--admin`、`--admin-name`、`--whitelist`、`--verbose` 等），优先级高于 `server.json`，便于临时调试；运行 `./stardew-headless --help` 查看完整清单。
+| 类别 | 环境变量 | 对应说明 |
+| --- | --- | --- |
+| 游戏与图形 | `STARDEW_GAME_DIR` / `GRAPHICS_BACKEND` | 游戏程序集目录 / 图形后端（`auto`/`nullgl`/`offscreen`/`xvfb`/`native`） |
+| SteamCMD | `STEAMCMD_ENABLED` / `STEAMCMD_AUTO_UPDATE` / `STEAMCMD_PATH` / `STEAMCMD_DIR` / `STEAM_INSTALL_DIR` | 自动拉取开关、路径与安装目录 |
+| Steam 凭证 | `STEAM_USERNAME` / `STEAM_PASSWORD` / `STEAM_GUARD_CODE` | 用户名、仅内存读取的密码与一次性验证码 |
+| SMAPI / Mod | `MODS_ENABLED` / `MODS_DIR` / `SMAPI_AUTO_INSTALL` / `SMAPI_VERSION` / `SMAPI_ZIP_PATH` / `SMAPI_DOWNLOAD_URL` / `MODS_SKIP_DRAW` | SMAPI 模式与安装选项 |
+| 日志持久化 | `LOG_TO_FILE` / `LOG_DIR` / `LOG_MAX_SIZE_MB` / `LOG_MAX_FILES` | 文件日志开关、目录、单文件上限与保留份数 |
+| 更新检查 | `UPDATE_CHECK_ENABLED` / `UPDATE_CHECK_REPO` / `UPDATE_CHECK_TIMEOUT_SECONDS` / `UPDATE_CHECK_PRERELEASE` | 后台检查开关、仓库、超时与预发布 |
+
+执行 `./stardew-headless --help` 查看完整 CLI 覆盖参数（如 `--port`、`--mods`、`--log-dir`、`--no-log-file`、`--check-update`、`--no-update-check`、`--version` 等）。
+
+</details>
+
+<details>
+<summary><b>展开查看项目目录结构</b></summary>
+
+```text
+StardewHeadlessServer.slnx
+LICENSE                                 # MIT 开源协议
+README.md / README.en.md                # 简体中文 / English 文档
+server.example.json                     # 参考配置模板
+Dockerfile                              # linux/amd64 极简容器镜像（默认 NullGL + SteamCMD）
+docker-compose.yml                      # Docker Compose 一键部署编排
+docker/entrypoint.sh                    # 容器入口脚本（PID 1 优雅停服）
+src/
+├── Directory.Build.props               # 统一管理自身程序集版本号（排除 *Ref 存根）
+├── StardewGameReferences.props         # 编译期引用正版游戏程序集（绝不分发）
+├── StardewHeadlessServer.Core/         # 纯逻辑核心（配置、日志、更新检查、SteamCMD/SMAPI 安装、备份、权限、聊天排版）
+├── StardewHeadlessServer.Runtime/      # 共享无头运行时（补丁回调、状态机控制器、存档与指令执行）
+├── StardewHeadlessServer.SmapiToolkitRef/ # SMAPI Toolkit 编译期存根（不分发）
+├── StardewHeadlessServer.SmapiRef/     # SMAPI 公开 API 编译期存根（不分发）
+├── StardewHeadlessServer.StartupHook/  # DOTNET_STARTUP_HOOKS 早期无头钩子（NullGL + 零弹窗 + NullSDKHelper）
+├── StardewHeadlessServer.Mod/          # 内置 SMAPI 桥接 Mod（Harmony 补丁、事件与控制台融合）
+└── StardewHeadlessServer/              # 纯 C# 单文件入口、Mono.Cecil 内存 IL 织入与 SMAPI 编排器
+tests/StardewHeadlessServer.Tests/      # xUnit 单元测试（55 项）
+docs/                                   # 1.6.15 协议与架构逆向文档
+```
+
+</details>
+
+---
 
 ## 游戏内 `!` 指令与终端控制台
 
-> 原版客户端会在本地拦截所有 `/` 开头的输入，因此在游戏聊天框内请使用 **`!`** 前缀（终端控制台可直接输入命令名，无需前缀）。
+> 游戏聊天框内请使用 **`!`** 前缀（原版客户端会本地拦截 `/` 前缀）；服务器终端控制台直接输入命令名即可。
 
-### 聊天回复样式
-
-游戏内回复统一为「首行标题 + `- ` 条目」的多行区块，字段用 ` | ` 分隔，例如：
+### 聊天回复样式（多语言自适应）
 
 ```text
 曼波一号 [私聊]：在线玩家 1/4
 - 曼波一号 | 管理员 | 农舍
 ```
 
-- **跟随客户端语言**：回复沿用该玩家最近一次聊天消息里的 `LanguageCode`（msg 10），中文客户端显示中文、其余显示英文。原版聊天字体由该字段决定（`ChatBox.messageFont(language)`），若服务端固定用英文语言下发中文文本，客户端点阵字体缺字形就会渲染成 `※` 方框——这是旧版日志“乱码”的根因。
-- **地点用显示名**：只显示本地化地点名（农舍/农场/矿洞 45 层），不再回显 `FarmHouse49ded7f-…` 这类实例唯一名。
-- **控量**：单个区块最多 6 条明细，其余折叠为“另有 N 人/个”；整块作为一条聊天消息发送（原版聊天框最多保留 10 条）。
-- **终端不受影响**：同一指令在服务器终端仍输出单行纯文本日志，便于 grep/检索。
+- **跟随客户端语言**：记录玩家聊天消息（msg `10`）中的 `LanguageCode`，回复沿用同一语言与字体（避免中文在英文点阵字体下渲染成 `※` 方框）。
+- **干净排版**：统一「首行标题 + `- ` 条目」区块与本地化地点名，单块最多 6 条明细（超出自动折叠），终端仍输出单行纯文本日志便于检索。
 
 ### 公开指令（所有玩家可用）
-- `!whoami` — 查看角色名、真实 64 位 `UniqueMultiplayerID`、管理员状态、位置与金币
-- `!who` — 查看在线真人玩家、身份（管理员/成员）与所在地点
-- `!time` — 查看当前日期、时间、在线人数与暂停状态
-- `!status` — 查看服务器运行时间、模式（Vanilla/SMAPI）、日期/天气、在线人数、小屋数、主农舍等级、备份数、白名单与封禁数
-- `!mods` — 查看服务端已加载的 SMAPI Mod 清单（原版模式下提示未启用）
-- `!help` — 查看指令清单
 
-### 管理员指令（仅 `admins.json` 中玩家及终端控制台可用）
-- `!pause` / `!resume` — 手动暂停或恢复游戏时钟（并保护不被 `DedicatedServer.Tick` 覆盖）
-- `!settime <600..2600>` — 跳转时间（10 分钟步进，`HHMM` 格式，如 `!settime 1200`）
-- `!sleep` — **单人/多人均立即生效**：全员上床则虚拟主机立刻陪睡；否则先将室外玩家安全切入室内并直接传送回各自小屋床位过夜（免扣诊费与晕倒账单信）
-- `!save` — 立即在主线程同步执行原版 XML 存盘
-- `!backup` / `!backups` — 立即存盘并打包一份 ZIP 备份到 `backups/`，或列出最新备份
-- `!buildcabin [1..4]` — 在农场安全空地立即新建联机小屋（上限 7 间）
-- `!upgradehouse [1..3]` — 升级虚拟主机主农舍（`1`=厨房、`2`=二楼、`3`=地窖）
-- `!money <amount>` — 设置农场资金
-- `!kick <id|name>` / `!ban <id|name>` / `!bans` / `!unban <userId|name|all>` — 踢出、封禁、查看封禁列表与解封
-- `!whitelist <status|on|off|list|add <id>|remove <id>|addname <name>|removename <name>>` — 热开关与管理白名单（持久化至 `whitelist.json`）
-- `!admin <list|add <id>|remove <id>|addname <name>|removename <name>>` — 在线管理管理员白名单并原子持久化至 `admins.json`
-- `!stop` / `stop` — 保存进度并优雅停服
+| 指令 | 说明 |
+| --- | --- |
+| `!whoami` | 查看角色名、64 位 `UniqueMultiplayerID`、管理员身份、位置与金币 |
+| `!who` | 查看在线真人玩家、身份与所在地点 |
+| `!time` | 查看当前日期、时间、在线人数与暂停状态 |
+| `!status` | 查看运行时长、模式、日期/天气、在线人数、小屋、主屋等级、备份/白名单/封禁数（管理员有新版本时额外显示更新提示） |
+| `!mods` | 查看服务端已加载的 SMAPI Mod 清单 |
+| `!help` | 查看指令清单 |
 
-## 合规说明
+### 管理员指令（仅 `admins.json` 与终端控制台可用）
+
+| 指令 | 说明 |
+| --- | --- |
+| `!pause` / `!resume` | 手动暂停或恢复游戏时钟 |
+| `!settime <600..2600>` | 跳转时间（10 分钟步进，`HHMM` 格式） |
+| `!sleep` | 立即触发全员安全回床过夜（单人/多人均生效，免扣晕倒诊费） |
+| `!save` | 主线程立即执行原版 XML 存盘 |
+| `!backup` / `!backups` | 立即存盘并生成 ZIP 备份到 `backups/`，或查看最新备份 |
+| `!buildcabin [1..16]` | 在农场安全空地立即新建联机小屋（原版上限 7 间，SMAPI 模式上限 64 间） |
+| `!upgradehouse [1..3]` | 升级虚拟主机主农舍（`1`=厨房、`2`=二楼、`3`=地窖） |
+| `!money <amount>` | 设置农场资金 |
+| `!kick <id\|name>` / `!ban <id\|name>` | 踢出或封禁在线玩家 |
+| `!bans` / `!unban <userId\|name\|all>` | 查看封禁列表或解除封禁 |
+| `!whitelist <status\|on\|off\|list\|add\|remove\|addname\|removename>` | 热开关与管理白名单 |
+| `!admin <list\|add\|remove\|addname\|removename>` | 在线管理管理员权限 |
+| `!stop` / `stop` | 存盘并优雅停服 |
+
+---
+
+## 退出码速查表
+
+| 退出码 | 含义 |
+| :---: | --- |
+| `0` | 正常退出，或 `--help` / `--version` / `--init-config` / `--install-game` / `--install-smapi` / `--check-update` 成功 |
+| `1` | 原版或 SMAPI 模式启动/运行期间发生致命异常 |
+| `2` | `server.json`、环境变量或 CLI 参数校验失败 |
+| `3` | 未找到正版游戏程序集目录（缺少 `Stardew Valley.dll`） |
+| `4` | SteamCMD 拉取或更新失败 |
+| `5` | 图形上下文初始化失败（`NoSuitableGraphicsDeviceException`） |
+| `6` | SMAPI 安装或完整性校验失败 |
+| `7` | `--check-update` 检查更新失败 |
+
+---
+
+## 常见问题（FAQ）
+
+<details>
+<summary><b>为什么必须使用 <code>!</code> 前缀而不是 <code>/</code>？</b></summary>
+原版客户端会在本地直接拦截并吞掉所有 <code>/</code> 开头的聊天指令，因此服务器统一使用 <code>!</code> 作为聊天指令前缀（同时也兼容少数不会被客户端拦截的已知 <code>/</code> 动词）。
+</details>
+
+<details>
+<summary><b>如何让自己成为服务器第一个管理员？</b></summary>
+在 <code>server.json</code> 的 <code>admins.names</code> 中填写你的角色名后重启；或者直接进服输入 <code>!whoami</code> 查看自己的 64 位 ID，再在终端控制台执行 <code>admin add &lt;你的ID&gt;</code>。
+</details>
+
+<details>
+<summary><b>服务器没人在线时会继续推进游戏时间吗？</b></summary>
+不会。原版专用服务器机制在 0 人在线时会自动暂停时钟，玩家进服后恢复；管理员也可随时使用 <code>!pause</code> / <code>!resume</code> 手动控制。
+</details>
+
+<details>
+<summary><b>为什么朋友连不上我的公网服务器？</b></summary>
+请确认云服务器安全组与系统防火墙放行的是 <b>UDP</b> 端口（默认 <code>24642/udp</code>），且客户端与服务端均为《星露谷物语》<code>1.6.15</code>（启用内容 Mod 时需确保双端版本一致）。
+</details>
+
+<details>
+<summary><b>Linux 下遇到极少数 Mod 依赖 <code>RenderTarget2D</code> 像素回读怎么办？</b></summary>
+默认 <code>HeadlessNullGL</code> 不执行 GPU 光栅化。若遇到此类 Mod，可在 <code>server.json</code> 中将 <code>graphicsBackend</code> 设为 <code>"offscreen"</code> 或 <code>"xvfb"</code>（或传入 <code>--graphics-backend xvfb</code>）并安装对应 Mesa/Xvfb 依赖即可切回软件 OpenGL。
+</details>
+
+---
+
+## 合规说明与技术文档
 
 - 本仓库**不包含**任何正版游戏的 `.dll`、`.dylib`、`.so`、`.xnb` 资产或反编译源码。
-- 发布构建仅在编译期以 `<Private>false</Private>` 与 `<ExcludeFromSingleFile>true</ExcludeFromSingleFile>` 引用正版托管程序集，运行期从玩家本机游戏目录按需动态加载托管与原生库，并通过 MSBuild 自动校验零游戏程序集泄漏。
-- 仅使用官方直连 IP/LAN 协议（`Lidgren.Network`）与 `NullSDKHelper`，不涉及任何 Steam/GOG 正版校验或 DRM 绕过。
+- 发布构建仅在编译期以 `<Private>false</Private>` 与 `<ExcludeFromSingleFile>true</ExcludeFromSingleFile>` 引用正版程序集，运行期从玩家本机游戏目录动态加载，并通过 MSBuild `VerifyNoGameAssetsPublished` 强校验零资产泄漏。
+- 仅使用官方直连 IP/LAN 协议（`Lidgren.Network`）与 `NullSDKHelper`，不涉及任何 DRM 或正版校验绕过。
+
+逆向与协议参考文档：
+- [`docs/01-architecture-overview.md`](docs/01-architecture-overview.md) — 整体架构与传输成帧
+- [`docs/02-protocol-messages.md`](docs/02-protocol-messages.md) — 消息协议、握手时序与聊天渲染要点
+- [`docs/03-netcode-serialization.md`](docs/03-netcode-serialization.md) — Netcode 序列化机制
+- [`docs/04-headless-server-blueprint.md`](docs/04-headless-server-blueprint.md) — 无头服务器实现蓝图
+
+---
+
+## 开源协议
+
+本项目基于 [MIT License](LICENSE) 开源。  
+Stardew Valley 是 ConcernedApe 的商标；本项目为社区开源工具，与 ConcernedApe 及 Chucklefish 无官方隶属关系。
+
+<div align="center">
+
+**简体中文** · [English](README.en.md)
+
+</div>
