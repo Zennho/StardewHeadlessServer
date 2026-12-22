@@ -8,6 +8,10 @@ services:
       args:
         GITHUB_REPO: Zennho/StardewHeadlessServer
         RELEASE_VERSION: v1.7.0
+        # 国内服务器直连 GitHub 慢或断流时，可传入加速前缀（如 GITHUB_MIRROR=https://gh-proxy.org/）
+        GITHUB_MIRROR: ${GITHUB_MIRROR:-}
+        DEPOTDOWNLOADER_DOWNLOAD_URL: ${DEPOTDOWNLOADER_DOWNLOAD_URL:-}
+        RELEASE_DOWNLOAD_URL: ${RELEASE_DOWNLOAD_URL:-}
     container_name: stardew-headless
     ports:
       - "24642:24642/udp"
