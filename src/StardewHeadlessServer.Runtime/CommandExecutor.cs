@@ -15,6 +15,9 @@ namespace StardewHeadlessServer;
 /// </summary>
 public static class CommandExecutor
 {
+    /// <summary>原版农舍最高升级等级（1 厨房 / 2 婴儿房 / 3 地窖）。</summary>
+    public const int MaxHouseUpgradeLevel = 3;
+
     private static readonly string[] CabinSkins =
     {
         "Plank Cabin",
@@ -755,7 +758,7 @@ public static class CommandExecutor
         }
         int current = host.HouseUpgradeLevel;
         int target = current + 1;
-        if (args.Length > 0 && (!int.TryParse(args[0], out target) || target is < 1 or > 3))
+        if (args.Length > 0 && (!int.TryParse(args[0], out target) || target is < 1 or > MaxHouseUpgradeLevel))
         {
             chat.Send(new ChatBlock()
                 .Line(chat.T("参数不对", "Invalid arguments"))
@@ -765,49 +768,178 @@ public static class CommandExecutor
         }
         if (target <= current)
         {
-            chat.Send(new ChatBlock().Line(chat.T($"主屋已是 Lv.{current}（最高 3）", $"Main FarmHouse is already level {current} (max 3)")));
+            chat.Send(new ChatBlock().Line(chat.T(
+                current >= MaxHouseUpgradeLevel
+                    ? $"主屋已是最高等级 Lv.{current}（地窖已解锁）"
+                    : $"主屋已是 Lv.{current}（最高 {MaxHouseUpgradeLevel}）",
+                current >= MaxHouseUpgradeLevel
+                    ? $"Main FarmHouse is already at max level {current} (Cellar unlocked)"
+                    : $"Main FarmHouse is already level {current} (max {MaxHouseUpgradeLevel})")));
             return;
         }
-        if (target > 3)
+        if (target > MaxHouseUpgradeLevel)
         {
             chat.Send(new ChatBlock().Line(chat.T("主屋已是最高等级 Lv.3（地窖已解锁）", "Main FarmHouse is already at max level 3 (Cellar unlocked)")));
             return;
         }
-        try
+        if (UpgradeHostHouseTo(target, out int previous, out var error))
         {
-            for (int next = current + 1; next <= target; next++)
-            {
-                home.moveObjectsForHouseUpgrade(next);
-                host.houseUpgradeLevel.Value = next;
-                host.daysUntilHouseUpgrade.Value = -1;
-                home.setMapForUpgradeLevel(next);
-                if (next >= 3)
-                {
-                    Game1.updateCellarAssignments();
-                }
-            }
-            Game1.stats.checkForBuildingUpgradeAchievements();
-            var unlock = target switch
-            {
-                1 => chat.T("厨房", "kitchen"),
-                2 => chat.T("婴儿房", "nursery"),
-                _ => chat.T("地窖", "cellar")
-            };
-            ServerRuntimeState.LogInfo($"[HOUSE] 主农舍已升级: Lv.{current} -> Lv.{target}");
-            BroadcastChat($"主屋已升级至 Lv.{target}，解锁{unlock}！", $"Main FarmHouse upgraded to level {target} ({unlock} unlocked)!");
+            var unlock = GetHouseUnlockLabel(target, chat.IsChinese);
+            var unlockZh = GetHouseUnlockLabel(target, chinese: true);
+            var unlockEn = GetHouseUnlockLabel(target, chinese: false);
+            ServerRuntimeState.LogInfo($"[HOUSE] 主农舍已升级: Lv.{previous} -> Lv.{target}");
+            BroadcastChat($"主屋已升级至 Lv.{target}，解锁{unlockZh}！", $"Main FarmHouse upgraded to level {target} ({unlockEn} unlocked)!");
             chat.Send(new ChatBlock()
                 .Line(chat.T($"主屋已升级至 Lv.{target}", $"Main FarmHouse upgraded to level {target}"))
                 .Item(chat.T("解锁", "unlocked"), unlock));
         }
-        catch (Exception ex)
+        else
         {
-            ServerRuntimeState.LogError($"[HOUSE] 升级主农舍失败: {ex}");
             chat.Send(new ChatBlock()
                 .Line(chat.T("升级失败", "Upgrade failed"))
-                .Item(chat.IsChinese ? ex.Message : null)
+                .Item(chat.IsChinese ? error : null)
                 .Item(chat.T("详见服务器终端日志", "see the server console log")));
         }
     }
+
+    /// <summary>
+    /// 检查所有玩家（在线与离线）的房子等级，自动将房主主农舍同步至最高等级（最高 Lv.3）；
+    /// 达到满级时自动确保地窖已分配并开放入口。
+    /// </summary>
+    /// <returns>若执行了主屋升级或补开放地窖则返回 true。</returns>
+    public static bool SyncHostHouseUpgradeLevel()
+    {
+        if (Game1.netWorldState?.Value == null)
+        {
+            return false;
+        }
+        var host = Game1.MasterPlayer;
+        var home = host != null ? Utility.getHomeOfFarmer(host) : null;
+        if (host == null || home == null)
+        {
+            return false;
+        }
+
+        int maxPlayerLevel = 0;
+        foreach (var farmer in Game1.getAllFarmers())
+        {
+            if (farmer == null || farmer.UniqueMultiplayerID == host.UniqueMultiplayerID)
+            {
+                continue;
+            }
+            if (farmer.HouseUpgradeLevel > maxPlayerLevel)
+            {
+                maxPlayerLevel = farmer.HouseUpgradeLevel;
+            }
+        }
+
+        int current = host.HouseUpgradeLevel;
+        int target = Math.Min(MaxHouseUpgradeLevel, maxPlayerLevel);
+
+        if (current < target)
+        {
+            if (!UpgradeHostHouseTo(target, out int previous, out _))
+            {
+                return false;
+            }
+            var unlockZh = GetHouseUnlockLabel(target, chinese: true);
+            var unlockEn = GetHouseUnlockLabel(target, chinese: false);
+            var cellarNoteZh = target >= MaxHouseUpgradeLevel ? "，地窖已自动开放" : "";
+            ServerRuntimeState.LogInfo(
+                $"[HOUSE] 检测到玩家房子最高等级 Lv.{maxPlayerLevel} 高于主农舍 Lv.{previous}，已自动同步升级主农舍: Lv.{previous} -> Lv.{target}{cellarNoteZh}");
+            BroadcastChat(
+                target >= MaxHouseUpgradeLevel
+                    ? $"检测到玩家房子升级，主屋已同步升级至 Lv.{target}，地窖已自动开放！"
+                    : $"检测到玩家房子升级，主屋已同步升级至 Lv.{target}（解锁{unlockZh}）！",
+                target >= MaxHouseUpgradeLevel
+                    ? $"Player house upgraded - main FarmHouse synced to level {target} (cellar automatically unlocked)!"
+                    : $"Player house upgraded - main FarmHouse synced to level {target} ({unlockEn} unlocked)!");
+            return true;
+        }
+
+        // 若主农舍已满级但地窖尚未分配（如旧存档遗留状态），自动补开放地窖
+        if (current >= MaxHouseUpgradeLevel && home.GetCellarName() == null)
+        {
+            try
+            {
+                EnsureHostCellarUnlocked(host, home);
+                var cellarName = home.GetCellarName();
+                if (cellarName != null)
+                {
+                    ServerRuntimeState.LogInfo($"[HOUSE] 检测到主农舍已满级但地窖未开放，已自动开放地窖: {cellarName}");
+                    BroadcastChat("主屋已满级，地窖已自动开放！", "Main FarmHouse is at max level - cellar unlocked!");
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                ServerRuntimeState.LogError($"[HOUSE] 自动开放主农舍地窖失败: {ex}");
+            }
+        }
+
+        return false;
+    }
+
+    private static bool UpgradeHostHouseTo(int target, out int previousLevel, out string? error)
+    {
+        previousLevel = 0;
+        error = null;
+        var host = Game1.MasterPlayer;
+        var home = host != null ? Utility.getHomeOfFarmer(host) : null;
+        if (host == null || home == null)
+        {
+            error = "主农舍尚未就绪";
+            return false;
+        }
+        previousLevel = host.HouseUpgradeLevel;
+        int clampedTarget = Math.Min(MaxHouseUpgradeLevel, target);
+        if (clampedTarget <= previousLevel)
+        {
+            return false;
+        }
+        try
+        {
+            for (int next = previousLevel + 1; next <= clampedTarget; next++)
+            {
+                home.moveObjectsForHouseUpgrade(next);
+                host.houseUpgradeLevel.Value = next;
+                host.daysUntilHouseUpgrade.Value = -1;
+                if (next >= MaxHouseUpgradeLevel)
+                {
+                    // 先分配地窖索引，确保 setMapForUpgradeLevel 内部 createCellarWarps 能解析到 Cellar
+                    Game1.updateCellarAssignments();
+                }
+                home.setMapForUpgradeLevel(next);
+                if (next >= MaxHouseUpgradeLevel && home.GetCellarName() == null)
+                {
+                    EnsureHostCellarUnlocked(host, home);
+                }
+            }
+            Game1.stats?.checkForBuildingUpgradeAchievements();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            ServerRuntimeState.LogError($"[HOUSE] 升级主农舍失败: {ex}");
+            return false;
+        }
+    }
+
+    private static void EnsureHostCellarUnlocked(Farmer host, FarmHouse home)
+    {
+        Game1.updateCellarAssignments();
+        home.AddCellarTiles();
+        home.createCellarWarps();
+        host.craftingRecipes.TryAdd("Cask", 0);
+    }
+
+    private static string GetHouseUnlockLabel(int level, bool chinese) => level switch
+    {
+        1 => chinese ? "厨房" : "kitchen",
+        2 => chinese ? "婴儿房" : "nursery",
+        _ => chinese ? "地窖" : "cellar"
+    };
 
     private static void TriggerSleep(ChatReply chat)
     {

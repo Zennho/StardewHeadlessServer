@@ -189,6 +189,7 @@ public sealed class HeadlessSessionController
         ServerRuntimeState.MultiplayerInstance.playerLimit = cfg.MaxPlayers;
 
         CommandExecutor.EnsureCabins(cfg.StartingCabins);
+        CommandExecutor.SyncHostHouseUpgradeLevel();
 
         if (Game1.server == null)
         {
@@ -326,7 +327,7 @@ public sealed class HeadlessSessionController
         // 防止 Mod 剧情事件将虚拟主机长期锁死在 Event 中
         GuardStuckHostEvent();
 
-        // 检测玩家离线并记录日志
+        // 检测玩家离线并记录日志，并检查是否需要按最高玩家房子等级同步升级主农舍
         if (_idleTicks % 60 == 0)
         {
             var currentOnline = CommandExecutor.GetRealOnlineFarmers()
@@ -339,6 +340,14 @@ public sealed class HeadlessSessionController
                     ServerRuntimeState.KnownOnlineFarmers.Remove(oldId);
                     ServerRuntimeState.LogInfo($"[LEAVE] id={oldId} online={currentOnline.Count}");
                 }
+            }
+
+            if (!Game1.newDay
+                && !Game1.showingEndOfNightStuff
+                && Game1.activeClickableMenu is not SaveGameMenu
+                && Game1.activeClickableMenu is not ReadyCheckDialog)
+            {
+                CommandExecutor.SyncHostHouseUpgradeLevel();
             }
         }
 
@@ -387,6 +396,7 @@ public sealed class HeadlessSessionController
         ServerRuntimeState.ForcedSleepPending = false;
         ServerRuntimeState.LogInfo(
             $"[NEWDAY] 已进入新的一天: Y{Game1.year} {Game1.currentSeason} {Game1.dayOfMonth}");
+        CommandExecutor.SyncHostHouseUpgradeLevel();
         if (ServerRuntimeState.Config.MaxBackups > 0)
         {
             SaveHelper.TryCreateBackup($"Y{Game1.year}_{Game1.currentSeason}_D{Game1.dayOfMonth}", out _, out _);
