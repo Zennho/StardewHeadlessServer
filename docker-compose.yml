@@ -14,13 +14,16 @@ services:
     volumes:
       - ./data:/data
     environment:
-      # 首次部署请填写你已购买正版《星露谷物语》的 Steam 用户名，并运行:
+      # 首次部署请运行:
       #   docker compose run --rm stardew-server --install-game
-      # 完成一次交互登录与 Steam Guard 验证（凭证会持久缓存在 ./data/steam-home）。
-      # 切勿将密码或一次性验证码固化在本文件中。
+      # 默认优先使用原生 64 位 DepotDownloader 后端，完整支持含 ! / $ / % 等特殊字符密码、
+      # 手机 Steam App 一键批准、--steam-no-mobile 输入 5 位动态码及 --steam-qr 扫码登录。
+      # 凭证会持久缓存在 ./data/steam-home。切勿将密码或一次性验证码固化在本文件中。
       STEAM_USERNAME: ""
       STEAMCMD_ENABLED: "true"
       STEAMCMD_AUTO_UPDATE: "false"
+      STEAMCMD_BACKEND: "auto"
+      DEPOTDOWNLOADER_PATH: "/opt/depotdownloader/DepotDownloader"
       STEAM_INSTALL_DIR: "/data/game"
       STEAMCMD_DIR: "/data/steamcmd"
       STEAMCMD_PATH: "/opt/steamcmd/steamcmd.sh"

@@ -2,15 +2,16 @@
 FROM --platform=linux/amd64 ubuntu:24.04 AS runtime-base
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    LANG=C.UTF-8 \
-    LC_ALL=C.UTF-8
+    LANG=en_US.UTF-8 \
+    LC_ALL=en_US.UTF-8
 
-# 安装精简运行依赖与 32 位 SteamCMD 支持（完全无头运行，无需任何图形/显示系统依赖）
+# 安装精简运行依赖、UTF-8 locale、64 位 DepotDownloader 依赖与 32 位 SteamCMD 兼容支持（完全无头运行）
 RUN dpkg --add-architecture i386 \
     && apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
+        locales \
         tar \
         unzip \
         libfontconfig1 \
@@ -21,10 +22,23 @@ RUN dpkg --add-architecture i386 \
         libc6:i386 \
         lib32gcc-s1 \
         lib32stdc++6 \
+    && sed -i 's/# en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
+    && locale-gen en_US.UTF-8 \
     && rm -rf /var/lib/apt/lists/*
 
-# 预装并预热 Valve 官方 SteamCMD（不含任何正版游戏资产）
-RUN mkdir -p /opt/steamcmd /app \
+# 预装原生 64 位 DepotDownloader（默认后端：完整支持含 !/$ /% 等特殊字符密码、手机批准与扫码登录）
+ARG DEPOTDOWNLOADER_VERSION=DepotDownloader_3.4.0
+ARG DEPOTDOWNLOADER_DOWNLOAD_URL=""
+RUN mkdir -p /opt/depotdownloader /app \
+    && DD_URL="${DEPOTDOWNLOADER_DOWNLOAD_URL:-https://github.com/SteamRE/DepotDownloader/releases/download/${DEPOTDOWNLOADER_VERSION}/DepotDownloader-linux-x64.zip}" \
+    && curl -fsSL "${DD_URL}" -o /tmp/depotdownloader.zip \
+    && unzip -q /tmp/depotdownloader.zip -d /opt/depotdownloader \
+    && chmod +x /opt/depotdownloader/DepotDownloader \
+    && rm -f /tmp/depotdownloader.zip \
+    && /opt/depotdownloader/DepotDownloader --version
+
+# 预装并预热 Valve 官方 SteamCMD 作为兼容备选（不含任何正版游戏资产）
+RUN mkdir -p /opt/steamcmd \
     && curl -fsSL "https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz" \
         | tar -xzf - -C /opt/steamcmd \
     && /opt/steamcmd/steamcmd.sh +quit || true
@@ -33,6 +47,8 @@ COPY docker/entrypoint.sh /app/entrypoint.sh
 RUN chmod +x /app/entrypoint.sh
 
 ENV STEAMCMD_ENABLED=true \
+    STEAMCMD_BACKEND=auto \
+    DEPOTDOWNLOADER_PATH=/opt/depotdownloader/DepotDownloader \
     STEAMCMD_PATH=/opt/steamcmd/steamcmd.sh \
     STEAMCMD_DIR=/data/steamcmd \
     STEAM_INSTALL_DIR=/data/game \

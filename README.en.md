@@ -169,19 +169,25 @@ Each output directory contains a single self-contained binary. The `VerifyNoGame
 
 ## Advanced Features
 
-### Built-in SteamCMD Auto-Installer
+### Built-in Steam Auto-Installer (Default `DepotDownloader` + `SteamCMD` Fallback)
 
-No desktop Steam client required (official AppID `413150`):
+No desktop Steam client required (official AppID `413150`). By default the server prefers the native 64-bit [`DepotDownloader`](https://github.com/SteamRE/DepotDownloader) backend so passwords containing special characters (`!`, `$`, `%`, `"`, `'`, `;`, `+`, spaces, etc.) work reliably, while retaining `SteamCMD` as a compatibility fallback:
 
 ```bash
-# Download/validate game files into ./game and exit
-./stardew-headless --install-game --steam-user "your_steam_username"
+# Download/validate game files into ./game and exit (supports special-char passwords & mobile app approval; press Enter for QR login)
+./stardew-headless --install-game --steam-user "your_steam_account_name"
+
+# Or sign in directly by scanning a QR code with the Steam Mobile App
+./stardew-headless --install-game --steam-qr
+
+# Prefer entering a 5-digit Steam Guard code instead of mobile push approval
+./stardew-headless --install-game --steam-user "your_steam_account_name" --steam-no-mobile
 
 # Force game update before startup (auto-syncs StardewModdingAPI.deps.json in SMAPI mode)
 ./stardew-headless --update-game
 ```
 
-> **Security**: Steam passwords and Steam Guard codes are only accepted interactively or via in-memory environment variables (`STEAM_PASSWORD` / `STEAM_GUARD_CODE`) and are never written to config files or logs.
+> **Security**: Steam passwords and Steam Guard codes are only accepted interactively or via in-memory environment variables (`STEAM_PASSWORD` / `STEAM_GUARD_CODE`) and are never written to config files or logs. Make sure your keyboard layout is ASCII/English when typing passwords (Steam does not support full-width characters such as `！`). Docker login tokens persist under `./data/steam-home/.local/share/IsolatedStorage`.
 
 ### SMAPI & Mod Support (Optional Dual-Mode)
 
@@ -240,6 +246,12 @@ See [`server.example.json`](server.example.json) for the reference template (JSO
     "enabled": false,
     "autoUpdateOnStart": false,
     "autoBootstrap": true,
+    "backend": "auto",
+    "depotDownloaderPath": "",
+    "depotDownloaderVersion": "DepotDownloader_3.4.0",
+    "depotDownloaderDownloadUrl": "",
+    "useQrLogin": false,
+    "noMobileConfirmation": false,
     "executablePath": "",
     "toolDir": "./steamcmd",
     "installDir": "./game",
@@ -296,9 +308,15 @@ See [`server.example.json`](server.example.json) for the reference template (JSO
 | `admins.ids` / `admins.names` | `[]` | Preset admin 64-bit IDs / farmer names (names auto-bind IDs to `admins.json` on join) |
 | `whitelist.enabled` | `null` | `true`/`false` to override, `null` to reuse `whitelist.json` (defaults off) |
 | `whitelist.ids` / `whitelist.names` | `[]` | Preset whitelist player IDs / farmer names |
-| `steamCmd.enabled` | `false` | Automatically run SteamCMD if game files are missing |
-| `steamCmd.autoUpdateOnStart` | `false` | Check for game updates on every start when SteamCMD is enabled |
-| `steamCmd.autoBootstrap` | `true` | Download SteamCMD from Valve if not found locally |
+| `steamCmd.enabled` | `false` | Automatically run Steam downloader if game files are missing |
+| `steamCmd.autoUpdateOnStart` | `false` | Check for game updates on every start when enabled |
+| `steamCmd.autoBootstrap` | `true` | Download the backend tool automatically if not found locally |
+| `steamCmd.backend` | `"auto"` | Backend (`auto` prefers `DepotDownloader` / `depotdownloader` / `steamcmd`) |
+| `steamCmd.depotDownloaderPath` | `""` | Explicit path or command name for `DepotDownloader` |
+| `steamCmd.depotDownloaderVersion` | `"DepotDownloader_3.4.0"` | Release tag for auto-bootstrapping `DepotDownloader` (or `"latest"`) |
+| `steamCmd.depotDownloaderDownloadUrl` | `""` | Custom mirror or direct URL for `DepotDownloader` archive |
+| `steamCmd.useQrLogin` | `false` | Use Steam Mobile App QR login (`DepotDownloader` only) |
+| `steamCmd.noMobileConfirmation` | `false` | Prefer entering a 5-digit Steam Guard code over mobile push approval |
 | `steamCmd.executablePath` | `""` | Explicit path or command name for `steamcmd` |
 | `steamCmd.toolDir` / `installDir` | `"./steamcmd"` / `"./game"` | Tool download and game install directories |
 | `steamCmd.appId` | `413150` | Steam AppID (`413150` for Stardew Valley) |
@@ -333,8 +351,8 @@ See [`server.example.json`](server.example.json) for the reference template (JSO
 | Area | Environment Variables | Notes |
 | --- | --- | --- |
 | Game Directory | `STARDEW_GAME_DIR` | Game assembly directory |
-| SteamCMD | `STEAMCMD_ENABLED`, `STEAMCMD_AUTO_UPDATE`, `STEAMCMD_PATH`, `STEAMCMD_DIR`, `STEAM_INSTALL_DIR` | SteamCMD behavior and paths |
-| Steam Credentials | `STEAM_USERNAME`, `STEAM_PASSWORD`, `STEAM_GUARD_CODE` | Username, in-memory password & Guard code |
+| Steam Downloader | `STEAMCMD_ENABLED`, `STEAMCMD_AUTO_UPDATE`, `STEAMCMD_BACKEND`, `DEPOTDOWNLOADER_PATH`, `DEPOTDOWNLOADER_VERSION`, `DEPOTDOWNLOADER_DOWNLOAD_URL`, `STEAMCMD_PATH`, `STEAMCMD_DIR`, `STEAM_INSTALL_DIR` | Backend selection, behavior & paths |
+| Steam Credentials | `STEAM_USERNAME`, `STEAM_PASSWORD`, `STEAM_GUARD_CODE`, `STEAM_QR`, `STEAM_NO_MOBILE` | Account name, in-memory special-char-safe password, QR & 2FA code options |
 | SMAPI / Mods | `MODS_ENABLED`, `MODS_DIR`, `SMAPI_AUTO_INSTALL`, `SMAPI_VERSION`, `SMAPI_ZIP_PATH`, `SMAPI_DOWNLOAD_URL`, `MODS_SKIP_DRAW` | SMAPI mode and installer settings |
 | File Logging | `LOG_TO_FILE`, `LOG_DIR`, `LOG_MAX_SIZE_MB`, `LOG_MAX_FILES` | Rolling log toggle, path, size & retention |
 | Update Check | `UPDATE_CHECK_ENABLED`, `UPDATE_CHECK_REPO`, `UPDATE_CHECK_TIMEOUT_SECONDS`, `UPDATE_CHECK_PRERELEASE` | Update checker toggle, repo, timeout & prerelease |

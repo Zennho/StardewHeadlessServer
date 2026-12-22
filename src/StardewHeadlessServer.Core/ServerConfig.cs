@@ -207,6 +207,12 @@ public sealed class ServerConfig
         public bool? Enabled { get; set; } = false;
         public bool? AutoUpdateOnStart { get; set; } = false;
         public bool? AutoBootstrap { get; set; } = true;
+        public string? Backend { get; set; } = "auto";
+        public string? DepotDownloaderPath { get; set; } = "";
+        public string? DepotDownloaderVersion { get; set; } = SteamCmdInstaller.DefaultDepotDownloaderVersion;
+        public string? DepotDownloaderDownloadUrl { get; set; } = "";
+        public bool? UseQrLogin { get; set; } = false;
+        public bool? NoMobileConfirmation { get; set; } = false;
         public string? ExecutablePath { get; set; } = "";
         public string? ToolDir { get; set; } = "./steamcmd";
         public string? InstallDir { get; set; } = "./game";
@@ -330,6 +336,13 @@ public sealed class ServerConfig
                 || cfg.SteamCmd.ExecutablePath.Contains(Path.AltDirectorySeparatorChar)))
         {
             cfg.SteamCmd.ExecutablePath = Path.GetFullPath(Path.Combine(configDir, cfg.SteamCmd.ExecutablePath));
+        }
+        if (!string.IsNullOrWhiteSpace(cfg.SteamCmd.DepotDownloaderPath)
+            && !Path.IsPathRooted(cfg.SteamCmd.DepotDownloaderPath)
+            && (cfg.SteamCmd.DepotDownloaderPath.Contains(Path.DirectorySeparatorChar)
+                || cfg.SteamCmd.DepotDownloaderPath.Contains(Path.AltDirectorySeparatorChar)))
+        {
+            cfg.SteamCmd.DepotDownloaderPath = Path.GetFullPath(Path.Combine(configDir, cfg.SteamCmd.DepotDownloaderPath));
         }
         if (!string.IsNullOrWhiteSpace(cfg.Mods.ModsDir) && !Path.IsPathRooted(cfg.Mods.ModsDir))
         {
@@ -539,6 +552,11 @@ public sealed class ServerConfig
             throw new ArgumentException($"配置项 steamCmd.appId 必须为正整数（当前: {SteamCmd.AppId}）。");
         }
         _ = SteamCmdInstaller.ResolvePlatformType(SteamCmd.Platform);
+        var normalizedBackend = SteamCmdInstaller.NormalizeBackend(SteamCmd.Backend);
+        if (SteamCmd.UseQrLogin && normalizedBackend == "steamcmd")
+        {
+            throw new ArgumentException("QR 扫码登录（steamCmd.useQrLogin / --steam-qr / STEAM_QR）仅支持 DepotDownloader 后端，不能与 steamcmd 后端同时启用。");
+        }
         if (Logging.MaxFileSizeMb is < 0 or > 1024)
         {
             throw new ArgumentException($"配置项 logging.maxFileSizeMb 必须为 0..=1024 的整数（当前: {Logging.MaxFileSizeMb}）。");
@@ -598,6 +616,12 @@ public sealed class ServerConfig
                 Enabled = SteamCmd.Enabled,
                 AutoUpdateOnStart = SteamCmd.AutoUpdateOnStart,
                 AutoBootstrap = SteamCmd.AutoBootstrap,
+                Backend = SteamCmd.Backend,
+                DepotDownloaderPath = SteamCmd.DepotDownloaderPath,
+                DepotDownloaderVersion = SteamCmd.DepotDownloaderVersion,
+                DepotDownloaderDownloadUrl = SteamCmd.DepotDownloaderDownloadUrl,
+                UseQrLogin = SteamCmd.UseQrLogin,
+                NoMobileConfirmation = SteamCmd.NoMobileConfirmation,
                 ExecutablePath = SteamCmd.ExecutablePath,
                 ToolDir = SteamCmd.ToolDir,
                 InstallDir = SteamCmd.InstallDir,
@@ -658,6 +682,36 @@ public sealed class ServerConfig
         if (!string.IsNullOrWhiteSpace(steamCmdPath))
         {
             cfg.SteamCmd.ExecutablePath = steamCmdPath.Trim();
+        }
+        var steamBackend = Environment.GetEnvironmentVariable("STEAMCMD_BACKEND");
+        if (!string.IsNullOrWhiteSpace(steamBackend))
+        {
+            cfg.SteamCmd.Backend = steamBackend.Trim();
+        }
+        var ddPath = Environment.GetEnvironmentVariable("DEPOTDOWNLOADER_PATH");
+        if (!string.IsNullOrWhiteSpace(ddPath))
+        {
+            cfg.SteamCmd.DepotDownloaderPath = ddPath.Trim();
+        }
+        var ddVersion = Environment.GetEnvironmentVariable("DEPOTDOWNLOADER_VERSION");
+        if (!string.IsNullOrWhiteSpace(ddVersion))
+        {
+            cfg.SteamCmd.DepotDownloaderVersion = ddVersion.Trim();
+        }
+        var ddUrl = Environment.GetEnvironmentVariable("DEPOTDOWNLOADER_DOWNLOAD_URL");
+        if (!string.IsNullOrWhiteSpace(ddUrl))
+        {
+            cfg.SteamCmd.DepotDownloaderDownloadUrl = ddUrl.Trim();
+        }
+        var steamQr = Environment.GetEnvironmentVariable("STEAM_QR");
+        if (!string.IsNullOrWhiteSpace(steamQr))
+        {
+            cfg.SteamCmd.UseQrLogin = ParseBoolEnv("STEAM_QR", steamQr);
+        }
+        var steamNoMobile = Environment.GetEnvironmentVariable("STEAM_NO_MOBILE");
+        if (!string.IsNullOrWhiteSpace(steamNoMobile))
+        {
+            cfg.SteamCmd.NoMobileConfirmation = ParseBoolEnv("STEAM_NO_MOBILE", steamNoMobile);
         }
         var steamCmdDir = Environment.GetEnvironmentVariable("STEAMCMD_DIR");
         if (!string.IsNullOrWhiteSpace(steamCmdDir))
@@ -853,6 +907,12 @@ public sealed class ServerConfig
             if (dto.SteamCmd.Enabled.HasValue) cfg.SteamCmd.Enabled = dto.SteamCmd.Enabled.Value;
             if (dto.SteamCmd.AutoUpdateOnStart.HasValue) cfg.SteamCmd.AutoUpdateOnStart = dto.SteamCmd.AutoUpdateOnStart.Value;
             if (dto.SteamCmd.AutoBootstrap.HasValue) cfg.SteamCmd.AutoBootstrap = dto.SteamCmd.AutoBootstrap.Value;
+            if (!string.IsNullOrWhiteSpace(dto.SteamCmd.Backend)) cfg.SteamCmd.Backend = dto.SteamCmd.Backend.Trim();
+            if (dto.SteamCmd.DepotDownloaderPath != null) cfg.SteamCmd.DepotDownloaderPath = dto.SteamCmd.DepotDownloaderPath.Trim();
+            if (!string.IsNullOrWhiteSpace(dto.SteamCmd.DepotDownloaderVersion)) cfg.SteamCmd.DepotDownloaderVersion = dto.SteamCmd.DepotDownloaderVersion.Trim();
+            if (dto.SteamCmd.DepotDownloaderDownloadUrl != null) cfg.SteamCmd.DepotDownloaderDownloadUrl = dto.SteamCmd.DepotDownloaderDownloadUrl.Trim();
+            if (dto.SteamCmd.UseQrLogin.HasValue) cfg.SteamCmd.UseQrLogin = dto.SteamCmd.UseQrLogin.Value;
+            if (dto.SteamCmd.NoMobileConfirmation.HasValue) cfg.SteamCmd.NoMobileConfirmation = dto.SteamCmd.NoMobileConfirmation.Value;
             if (dto.SteamCmd.ExecutablePath != null) cfg.SteamCmd.ExecutablePath = dto.SteamCmd.ExecutablePath.Trim();
             if (dto.SteamCmd.ToolDir != null) cfg.SteamCmd.ToolDir = dto.SteamCmd.ToolDir.Trim();
             if (dto.SteamCmd.InstallDir != null) cfg.SteamCmd.InstallDir = dto.SteamCmd.InstallDir.Trim();
@@ -927,6 +987,7 @@ public sealed class ServerConfig
             or "--max-backups"
             or "--max-players"
             or "--steam-user"
+            or "--steam-backend"
             or "--mods-dir"
             or "--smapi-version"
             or "--smapi-zip"
@@ -1116,6 +1177,15 @@ public sealed class ServerConfig
                 case "--steam-user":
                     cfg.SteamCmd.Username = RequireValue(args, ref i, arg).Trim();
                     break;
+                case "--steam-backend":
+                    cfg.SteamCmd.Backend = RequireValue(args, ref i, arg).Trim();
+                    break;
+                case "--steam-qr":
+                    cfg.SteamCmd.UseQrLogin = true;
+                    break;
+                case "--steam-no-mobile":
+                    cfg.SteamCmd.NoMobileConfirmation = true;
+                    break;
                 default:
                     throw new ArgumentException($"未知参数: {arg}（使用 --help 查看用法）");
             }
@@ -1242,7 +1312,10 @@ public sealed class ServerConfig
 
         可选覆盖参数（优先级高于 server.json，适合临时调试）:
           --game-dir <dir>       覆盖游戏程序集目录（也支持环境变量 STARDEW_GAME_DIR）
-          --steam-user <name>    指定 SteamCMD 登录用户名（密码/验证码建议用 STEAM_PASSWORD / STEAM_GUARD_CODE 或交互输入）
+          --steam-user <name>    指定 Steam 登录账户名称（密码建议交互输入或经 STEAM_PASSWORD 传入）
+          --steam-backend <mode> 指定 Steam 下载后端（auto / depotdownloader / steamcmd，默认 auto 优先 DepotDownloader）
+          --steam-qr             使用手机 Steam App 扫码登录（仅 DepotDownloader 后端支持）
+          --steam-no-mobile      跳过手机 App 推送批准，优先输入 5 位 Steam Guard 动态码
           --mods                 启用 SMAPI 托管模式（支持加载第三方 Mod）
           --no-mods              强制关闭 SMAPI 模式，使用纯原版无头引擎
           --mods-dir <dir>       覆盖第三方 Mod 目录（默认 ./mods）
@@ -1286,12 +1359,18 @@ public sealed class ServerConfig
           SMAPI_ZIP_PATH                  本地离线 SMAPI 安装包路径
           SMAPI_DOWNLOAD_URL              自定义 SMAPI 下载镜像/直链
           MODS_SKIP_DRAW=true|false       SMAPI 模式下是否跳过渲染绘制
-          STEAMCMD_ENABLED=true|false     启用或关闭 SteamCMD 自动拉取
+          STEAMCMD_ENABLED=true|false     启用或关闭 Steam 自动拉取
           STEAMCMD_AUTO_UPDATE=true|false 每次启动是否检查更新
+          STEAMCMD_BACKEND                下载后端（auto / depotdownloader / steamcmd）
+          DEPOTDOWNLOADER_PATH            自定义 DepotDownloader 可执行文件路径
+          DEPOTDOWNLOADER_VERSION         自动引导的 DepotDownloader 版本标签（或 latest）
+          DEPOTDOWNLOADER_DOWNLOAD_URL    自定义 DepotDownloader 下载镜像/直链
+          STEAM_QR=true|false             使用手机 Steam App 扫码登录
+          STEAM_NO_MOBILE=true|false      跳过手机推送批准，改用 5 位令牌动态码
           STEAMCMD_PATH / STEAMCMD_DIR    自定义 steamcmd 可执行文件路径或安装目录
           STEAM_INSTALL_DIR               游戏文件安装目录（默认 ./game）
-          STEAM_USERNAME                  正版 Steam 账号用户名
-          STEAM_PASSWORD                  仅在内存中读取用于登录（切勿写入配置文件）
-          STEAM_GUARD_CODE                可选 Steam Guard 一次性验证码
+          STEAM_USERNAME                  正版 Steam 登录账户名称
+          STEAM_PASSWORD                  仅在内存中读取用于登录（支持特殊字符，切勿写入配置文件）
+          STEAM_GUARD_CODE                可选 Steam Guard 一次性验证码（仅 SteamCMD 兼容后端）
         """;
 }

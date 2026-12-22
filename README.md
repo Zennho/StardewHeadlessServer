@@ -169,19 +169,25 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 
 ## 核心进阶功能
 
-### 内置 SteamCMD 无桌面拉取/更新
+### 内置无桌面游戏拉取/更新（默认 `DepotDownloader` + 兼容 `SteamCMD`）
 
-无需安装桌面 Steam 客户端，程序内置跨平台 `SteamCMD` 引导与拉取（AppID `413150`）：
+无需安装桌面 Steam 客户端，程序默认优先使用原生 64 位 [`DepotDownloader`](https://github.com/SteamRE/DepotDownloader) 引导与拉取（AppID `413150`），彻底规避旧版 `SteamCMD` 对含 `!`、`$`、`%`、`"`、`'`、`;`、`+`、空格等特殊字符密码的解析失败问题；同时保留 `SteamCMD` 作为兼容备选：
 
 ```bash
-# 仅拉取/校验游戏文件到 ./game 后退出
-./stardew-headless --install-game --steam-user "你的Steam用户名"
+# 仅拉取/校验游戏文件到 ./game 后退出（支持特殊字符密码、手机 App 一键批准；直接回车用户名可切换扫码）
+./stardew-headless --install-game --steam-user "你的Steam登录账户名"
+
+# 或直接使用手机 Steam App 扫码登录（无需输入账号密码）
+./stardew-headless --install-game --steam-qr
+
+# 若偏好手动输入 5 位 Steam 令牌动态码，可跳过手机推送批准
+./stardew-headless --install-game --steam-user "你的Steam登录账户名" --steam-no-mobile
 
 # 启动前强制检查并更新游戏文件（SMAPI 模式下更新后会自动同步 StardewModdingAPI.deps.json）
 ./stardew-headless --update-game
 ```
 
-> **安全说明**：Steam 密码与 Steam Guard 验证码仅支持交互输入或通过内存环境变量 `STEAM_PASSWORD` / `STEAM_GUARD_CODE` 传入，绝不写入配置文件或日志文件。
+> **安全与输入法说明**：Steam 密码与验证码仅支持交互输入或通过内存环境变量 `STEAM_PASSWORD` / `STEAM_GUARD_CODE` 传入，绝不写入配置文件或日志文件。输入密码时请确认本地输入法为**英文半角**（Steam 密码不支持中文全角符号如 `！`）；Docker 凭证持久缓存在 `./data/steam-home/.local/share/IsolatedStorage`。
 
 ### SMAPI 与 Mod 支持（可选双模式）
 
@@ -240,6 +246,12 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
     "enabled": false,
     "autoUpdateOnStart": false,
     "autoBootstrap": true,
+    "backend": "auto",
+    "depotDownloaderPath": "",
+    "depotDownloaderVersion": "DepotDownloader_3.4.0",
+    "depotDownloaderDownloadUrl": "",
+    "useQrLogin": false,
+    "noMobileConfirmation": false,
     "executablePath": "",
     "toolDir": "./steamcmd",
     "installDir": "./game",
@@ -296,9 +308,15 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 | `admins.ids` / `admins.names` | `[]` | 预设管理员 64 位 ID / 角色名（角色名首次进服自动绑定 ID 到 `admins.json`） |
 | `whitelist.enabled` | `null` | `true`/`false` 强制开关白名单，`null` 沿用 `whitelist.json`（默认关闭） |
 | `whitelist.ids` / `whitelist.names` | `[]` | 预设白名单玩家 ID / 角色名（首次进服自动绑定 ID 到 `whitelist.json`） |
-| `steamCmd.enabled` | `false` | 缺失游戏目录时是否自动调用 SteamCMD 拉取 |
-| `steamCmd.autoUpdateOnStart` | `false` | 启用 SteamCMD 时是否在每次启动检查游戏更新 |
-| `steamCmd.autoBootstrap` | `true` | 本机缺失 `steamcmd` 时是否自动从 Valve 官方地址下载 |
+| `steamCmd.enabled` | `false` | 缺失游戏目录时是否自动调用下载后端拉取 |
+| `steamCmd.autoUpdateOnStart` | `false` | 启用自动拉取时是否在每次启动检查游戏更新 |
+| `steamCmd.autoBootstrap` | `true` | 本机缺失下载工具时是否自动从官方地址下载 |
+| `steamCmd.backend` | `"auto"` | 下载后端（`auto` 优先 `DepotDownloader` / `depotdownloader` / `steamcmd`） |
+| `steamCmd.depotDownloaderPath` | `""` | 显式指定 `DepotDownloader` 可执行文件路径或命令名 |
+| `steamCmd.depotDownloaderVersion` | `"DepotDownloader_3.4.0"` | 自动引导 `DepotDownloader` 的版本标签（也可填 `"latest"`） |
+| `steamCmd.depotDownloaderDownloadUrl` | `""` | 自定义 `DepotDownloader` 下载镜像或直链 |
+| `steamCmd.useQrLogin` | `false` | 是否使用手机 Steam App 扫码登录（仅 `DepotDownloader` 支持） |
+| `steamCmd.noMobileConfirmation` | `false` | 是否跳过手机推送批准，改用 5 位令牌动态码 |
 | `steamCmd.executablePath` | `""` | 显式指定 `steamcmd` 可执行文件路径或命令名 |
 | `steamCmd.toolDir` / `installDir` | `"./steamcmd"` / `"./game"` | 自动引导 `steamcmd` 与游戏安装目录 |
 | `steamCmd.appId` | `413150` | Steam AppID（正版《星露谷物语》为 `413150`） |
@@ -333,8 +351,8 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 | 类别 | 环境变量 | 对应说明 |
 | --- | --- | --- |
 | 游戏目录 | `STARDEW_GAME_DIR` | 正版游戏程序集目录 |
-| SteamCMD | `STEAMCMD_ENABLED` / `STEAMCMD_AUTO_UPDATE` / `STEAMCMD_PATH` / `STEAMCMD_DIR` / `STEAM_INSTALL_DIR` | 自动拉取开关、路径与安装目录 |
-| Steam 凭证 | `STEAM_USERNAME` / `STEAM_PASSWORD` / `STEAM_GUARD_CODE` | 用户名、仅内存读取的密码与一次性验证码 |
+| Steam 下载后端 | `STEAMCMD_ENABLED` / `STEAMCMD_AUTO_UPDATE` / `STEAMCMD_BACKEND` / `DEPOTDOWNLOADER_PATH` / `DEPOTDOWNLOADER_VERSION` / `DEPOTDOWNLOADER_DOWNLOAD_URL` / `STEAMCMD_PATH` / `STEAMCMD_DIR` / `STEAM_INSTALL_DIR` | 自动拉取开关、后端选择、路径与安装目录 |
+| Steam 凭证与验证 | `STEAM_USERNAME` / `STEAM_PASSWORD` / `STEAM_GUARD_CODE` / `STEAM_QR` / `STEAM_NO_MOBILE` | 登录账户名、仅内存读取的密码（支持特殊字符）、扫码与 5 位令牌动态码开关 |
 | SMAPI / Mod | `MODS_ENABLED` / `MODS_DIR` / `SMAPI_AUTO_INSTALL` / `SMAPI_VERSION` / `SMAPI_ZIP_PATH` / `SMAPI_DOWNLOAD_URL` / `MODS_SKIP_DRAW` | SMAPI 模式与安装选项 |
 | 日志持久化 | `LOG_TO_FILE` / `LOG_DIR` / `LOG_MAX_SIZE_MB` / `LOG_MAX_FILES` | 文件日志开关、目录、单文件上限与保留份数 |
 | 更新检查 | `UPDATE_CHECK_ENABLED` / `UPDATE_CHECK_REPO` / `UPDATE_CHECK_TIMEOUT_SECONDS` / `UPDATE_CHECK_PRERELEASE` | 后台检查开关、仓库、超时与预发布 |

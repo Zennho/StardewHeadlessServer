@@ -444,15 +444,157 @@ public class CoreTests
         {
             "+@sSteamCmdForcePlatformType", "linux",
             "+force_install_dir", Path.GetFullPath(tmpDir),
-            "+login", "my_user", "s3cr3tPass!", "G9X7K",
+            "+set_steam_guard_code", "G9X7K",
+            "+login", "my_user", "s3cr3tPass!",
             "+app_update", "413150", "validate",
             "+quit"
         }, args);
 
         var safeLog = SteamCmdInstaller.FormatSafeCommandForLog("/opt/steamcmd/steamcmd.sh", args);
-        Assert.Contains("+login my_user *** ***", safeLog);
+        Assert.Contains("+set_steam_guard_code ***", safeLog);
+        Assert.Contains("+login my_user ***", safeLog);
         Assert.DoesNotContain("s3cr3tPass!", safeLog);
         Assert.DoesNotContain("G9X7K", safeLog);
+
+        // 不传密码仅传验证码时也必须生成前置 +set_steam_guard_code
+        var guardOnlyArgs = SteamCmdInstaller.BuildArguments(cfg, tmpDir, "my_user", null, "A1B2C");
+        Assert.Equal(new[]
+        {
+            "+@sSteamCmdForcePlatformType", "linux",
+            "+force_install_dir", Path.GetFullPath(tmpDir),
+            "+set_steam_guard_code", "A1B2C",
+            "+login", "my_user",
+            "+app_update", "413150", "validate",
+            "+quit"
+        }, guardOnlyArgs);
+        var guardOnlyLog = SteamCmdInstaller.FormatSafeCommandForLog("/opt/steamcmd/steamcmd.sh", guardOnlyArgs);
+        Assert.Contains("+set_steam_guard_code ***", guardOnlyLog);
+        Assert.DoesNotContain("A1B2C", guardOnlyLog);
+    }
+
+    [Fact]
+    public void SteamCmdInstaller_BuildDepotDownloaderArguments_PreservesSpecialCharsAndSanitizesLog()
+    {
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"sd_dd_args_{Guid.NewGuid():N}");
+        var specialPassword = "P@ss!w$rd%\"';+ \\#1";
+        var cfg = new SteamCmdConfig
+        {
+            AppId = 413150,
+            Platform = "linux",
+            Validate = true,
+            NoMobileConfirmation = true
+        };
+
+        var args = SteamCmdInstaller.BuildDepotDownloaderArguments(cfg, tmpDir, "my_account", specialPassword, useQr: false);
+        Assert.Equal(new[]
+        {
+            "-app", "413150",
+            "-os", "linux",
+            "-osarch", "64",
+            "-dir", Path.GetFullPath(tmpDir),
+            "-username", "my_account",
+            "-password", specialPassword,
+            "-remember-password",
+            "-no-mobile",
+            "-validate"
+        }, args);
+
+        var safeLog = SteamCmdInstaller.FormatSafeCommandForLog("/opt/depotdownloader/DepotDownloader", args);
+        Assert.Contains("-password ***", safeLog);
+        Assert.DoesNotContain(specialPassword, safeLog);
+        Assert.DoesNotContain("P@ss", safeLog);
+        Assert.DoesNotContain("w$rd", safeLog);
+
+        // QR 扫码模式不得同时传入 -username 或 -password
+        var qrArgs = SteamCmdInstaller.BuildDepotDownloaderArguments(cfg, tmpDir, "should_ignore", specialPassword, useQr: true);
+        Assert.Contains("-qr", qrArgs);
+        Assert.Contains("-remember-password", qrArgs);
+        Assert.DoesNotContain("-username", qrArgs);
+        Assert.DoesNotContain("-password", qrArgs);
+        Assert.DoesNotContain("should_ignore", qrArgs);
+        Assert.DoesNotContain(specialPassword, qrArgs);
+    }
+
+    [Fact]
+    public void SteamCmdInstaller_ResolveBackend_AndPasswordDiagnostics()
+    {
+        Assert.Equal("auto", SteamCmdInstaller.NormalizeBackend(""));
+        Assert.Equal("auto", SteamCmdInstaller.NormalizeBackend("AUTO"));
+        Assert.Equal("depotdownloader", SteamCmdInstaller.NormalizeBackend("DepotDownloader"));
+        Assert.Equal("depotdownloader", SteamCmdInstaller.NormalizeBackend("depot"));
+        Assert.Equal("steamcmd", SteamCmdInstaller.NormalizeBackend("SteamCMD"));
+        Assert.Throws<ArgumentException>(() => SteamCmdInstaller.NormalizeBackend("invalid-backend"));
+
+        Assert.True(SteamCmdInstaller.HasSteamCmdSensitiveChars("abc!123"));
+        Assert.True(SteamCmdInstaller.HasSteamCmdSensitiveChars("a$b"));
+        Assert.True(SteamCmdInstaller.HasSteamCmdSensitiveChars("a%b"));
+        Assert.True(SteamCmdInstaller.HasSteamCmdSensitiveChars("a\"b"));
+        Assert.True(SteamCmdInstaller.HasSteamCmdSensitiveChars("a'b"));
+        Assert.True(SteamCmdInstaller.HasSteamCmdSensitiveChars("a;b"));
+        Assert.True(SteamCmdInstaller.HasSteamCmdSensitiveChars("a+b"));
+        Assert.True(SteamCmdInstaller.HasSteamCmdSensitiveChars("a\\b"));
+        Assert.True(SteamCmdInstaller.HasSteamCmdSensitiveChars("a b"));
+        Assert.True(SteamCmdInstaller.HasSteamCmdSensitiveChars("pass！123"));
+        Assert.False(SteamCmdInstaller.HasSteamCmdSensitiveChars("Abc123_@#"));
+
+        Assert.True(SteamCmdInstaller.HasNonAsciiChars("pass！123"));
+        Assert.False(SteamCmdInstaller.HasNonAsciiChars("pass!123"));
+    }
+
+    [Fact]
+    public void ServerConfig_SteamCmd_SupportsBackendQrAndNoMobileOverrides()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"sd_steam_backend_{Guid.NewGuid():N}");
+        var prevBackend = Environment.GetEnvironmentVariable("STEAMCMD_BACKEND");
+        var prevDdPath = Environment.GetEnvironmentVariable("DEPOTDOWNLOADER_PATH");
+        var prevQr = Environment.GetEnvironmentVariable("STEAM_QR");
+        var prevNoMobile = Environment.GetEnvironmentVariable("STEAM_NO_MOBILE");
+        try
+        {
+            var initCfg = ServerConfig.LoadFromConfigAndArgs(new[] { "--init-config" }, tmp);
+            var json = File.ReadAllText(initCfg.ConfigPath);
+            Assert.Contains("\"backend\": \"auto\"", json);
+            Assert.Contains("\"depotDownloaderPath\"", json);
+            Assert.Contains("\"useQrLogin\"", json);
+            Assert.Contains("\"noMobileConfirmation\"", json);
+
+            Environment.SetEnvironmentVariable("STEAMCMD_BACKEND", "depotdownloader");
+            Environment.SetEnvironmentVariable("DEPOTDOWNLOADER_PATH", "./bin/DepotDownloader");
+            Environment.SetEnvironmentVariable("STEAM_QR", "true");
+            Environment.SetEnvironmentVariable("STEAM_NO_MOBILE", "true");
+
+            var envCfg = ServerConfig.LoadFromConfigAndArgs(Array.Empty<string>(), tmp);
+            Assert.Equal("depotdownloader", envCfg.SteamCmd.Backend);
+            Assert.Equal(Path.GetFullPath(Path.Combine(tmp, "bin", "DepotDownloader")), envCfg.SteamCmd.DepotDownloaderPath);
+            Assert.True(envCfg.SteamCmd.UseQrLogin);
+            Assert.True(envCfg.SteamCmd.NoMobileConfirmation);
+
+            // CLI 覆盖与非法/互斥参数校验
+            Environment.SetEnvironmentVariable("STEAM_QR", null);
+            Environment.SetEnvironmentVariable("STEAM_NO_MOBILE", null);
+            var cliCfg = ServerConfig.LoadFromConfigAndArgs(
+                new[] { "--steam-backend", "depotdownloader", "--steam-qr", "--steam-no-mobile" },
+                tmp);
+            Assert.Equal("depotdownloader", cliCfg.SteamCmd.Backend);
+            Assert.True(cliCfg.SteamCmd.UseQrLogin);
+            Assert.True(cliCfg.SteamCmd.NoMobileConfirmation);
+
+            Assert.Throws<ArgumentException>(() =>
+                ServerConfig.LoadFromConfigAndArgs(new[] { "--steam-backend", "unknown" }, tmp));
+            Assert.Throws<ArgumentException>(() =>
+                ServerConfig.LoadFromConfigAndArgs(new[] { "--steam-backend", "steamcmd", "--steam-qr" }, tmp));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("STEAMCMD_BACKEND", prevBackend);
+            Environment.SetEnvironmentVariable("DEPOTDOWNLOADER_PATH", prevDdPath);
+            Environment.SetEnvironmentVariable("STEAM_QR", prevQr);
+            Environment.SetEnvironmentVariable("STEAM_NO_MOBILE", prevNoMobile);
+            if (Directory.Exists(tmp))
+            {
+                Directory.Delete(tmp, recursive: true);
+            }
+        }
     }
 
     [Fact]
