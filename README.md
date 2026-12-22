@@ -353,6 +353,7 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 | 游戏目录 | `STARDEW_GAME_DIR` | 正版游戏程序集目录 |
 | Steam 下载后端 | `STEAMCMD_ENABLED` / `STEAMCMD_AUTO_UPDATE` / `STEAMCMD_BACKEND` / `DEPOTDOWNLOADER_PATH` / `DEPOTDOWNLOADER_VERSION` / `DEPOTDOWNLOADER_DOWNLOAD_URL` / `STEAMCMD_PATH` / `STEAMCMD_DIR` / `STEAM_INSTALL_DIR` | 自动拉取开关、后端选择、路径与安装目录 |
 | Steam 凭证与验证 | `STEAM_USERNAME` / `STEAM_PASSWORD` / `STEAM_GUARD_CODE` / `STEAM_QR` / `STEAM_NO_MOBILE` | 登录账户名、仅内存读取的密码（支持特殊字符）、扫码与 5 位令牌动态码开关 |
+| 下载加速 | `GITHUB_MIRROR` | GitHub 加速镜像前缀（如 `https://gh-proxy.org/`，设为 `off` 禁用内置备用镜像回退） |
 | SMAPI / Mod | `MODS_ENABLED` / `MODS_DIR` / `SMAPI_AUTO_INSTALL` / `SMAPI_VERSION` / `SMAPI_ZIP_PATH` / `SMAPI_DOWNLOAD_URL` / `MODS_SKIP_DRAW` | SMAPI 模式与安装选项 |
 | 日志持久化 | `LOG_TO_FILE` / `LOG_DIR` / `LOG_MAX_SIZE_MB` / `LOG_MAX_FILES` | 文件日志开关、目录、单文件上限与保留份数 |
 | 更新检查 | `UPDATE_CHECK_ENABLED` / `UPDATE_CHECK_REPO` / `UPDATE_CHECK_TIMEOUT_SECONDS` / `UPDATE_CHECK_PRERELEASE` | 后台检查开关、仓库、超时与预发布 |

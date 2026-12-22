@@ -36,6 +36,8 @@ services:
       MODS_DIR: "/data/mods"
       SMAPI_AUTO_INSTALL: "true"
       SMAPI_VERSION: "latest"
+      # 运行时 GitHub 加速前缀（供 --install-smapi / DepotDownloader 自动引导使用；设为 off 禁用内置备用镜像）
+      GITHUB_MIRROR: "${GITHUB_MIRROR:-}"
     stdin_open: true
     tty: true
     restart: unless-stopped

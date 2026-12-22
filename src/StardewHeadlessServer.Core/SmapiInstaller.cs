@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text.Json;
 
@@ -14,7 +15,11 @@ namespace StardewHeadlessServer.Core;
 /// </summary>
 public static class SmapiInstaller
 {
+    /// <summary>在线版本探测全部失败时的 SMAPI 兜底版本号。</summary>
+    public const string DefaultSmapiFallbackVersion = "4.5.2";
+
     private const string LatestReleaseApiUrl = "https://api.github.com/repos/Pathoschild/SMAPI/releases/latest";
+    private const string LatestReleasePageUrl = "https://github.com/Pathoschild/SMAPI/releases/latest";
     private const string UserAgentHeader = "StardewHeadlessServer";
 
     /// <summary>
@@ -182,7 +187,17 @@ public static class SmapiInstaller
     /// <summary>
     /// 解析 SMAPI 安装包下载 URL（支持自定义镜像 URL、指定版本号与 GitHub Releases latest）。
     /// </summary>
-    public static string ResolveDownloadUrl(ModsConfig cfg, Action<string> logInfo)
+    public static string ResolveDownloadUrl(ModsConfig cfg, Action<string> logInfo) =>
+        ResolveDownloadUrl(cfg, logInfo, logWarn: null, customHandler: null);
+
+    /// <summary>
+    /// 解析 SMAPI 安装包下载 URL（三层防卡死策略：GitHub API -> 302 重定向 -> 内置稳定版本兜底）。
+    /// </summary>
+    public static string ResolveDownloadUrl(
+        ModsConfig cfg,
+        Action<string> logInfo,
+        Action<string>? logWarn,
+        HttpMessageHandler? customHandler = null)
     {
         if (!string.IsNullOrWhiteSpace(cfg.SmapiDownloadUrl))
         {
@@ -197,33 +212,109 @@ public static class SmapiInstaller
         }
 
         logInfo("[SMAPI] 正在查询 GitHub Releases 最新版本...");
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgentHeader);
-        using var response = http.GetAsync(LatestReleaseApiUrl).GetAwaiter().GetResult();
-        response.EnsureSuccessStatusCode();
-        var json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
 
-        using var doc = JsonDocument.Parse(json);
-        if (!doc.RootElement.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array)
+        HttpMessageHandler handler = customHandler ?? new HttpClientHandler { AllowAutoRedirect = false };
+        bool disposeHandler = customHandler == null;
+        try
         {
-            throw new InvalidDataException("GitHub Releases API 响应缺少 assets 字段。");
-        }
+            using var http = new HttpClient(handler, disposeHandler) { Timeout = TimeSpan.FromSeconds(10) };
 
-        foreach (var asset in assets.EnumerateArray())
-        {
-            var name = asset.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : null;
-            var url = asset.TryGetProperty("browser_download_url", out var urlProp) ? urlProp.GetString() : null;
-            if (!string.IsNullOrWhiteSpace(name)
-                && !string.IsNullOrWhiteSpace(url)
-                && name.EndsWith("-installer.zip", StringComparison.OrdinalIgnoreCase)
-                && !name.Contains("double-zipped", StringComparison.OrdinalIgnoreCase))
+            // 1. 主通道：GitHub REST API（HTTP/1.1 + 10 秒超时）
+            try
             {
-                logInfo($"[SMAPI] 匹配到最新发布包: {name}");
-                return url;
+                using var apiReq = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl)
+                {
+                    Version = HttpVersion.Version11,
+                    VersionPolicy = HttpVersionPolicy.RequestVersionExact
+                };
+                apiReq.Headers.UserAgent.ParseAdd(UserAgentHeader);
+                using var response = http.SendAsync(apiReq, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+                response.EnsureSuccessStatusCode();
+                var json = response.Content.ReadAsStringAsync().GetAwaiter().GetResult();
+
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var asset in assets.EnumerateArray())
+                    {
+                        var name = asset.TryGetProperty("name", out var nameProp) ? nameProp.GetString() : null;
+                        var url = asset.TryGetProperty("browser_download_url", out var urlProp) ? urlProp.GetString() : null;
+                        if (!string.IsNullOrWhiteSpace(name)
+                            && !string.IsNullOrWhiteSpace(url)
+                            && name.EndsWith("-installer.zip", StringComparison.OrdinalIgnoreCase)
+                            && !name.Contains("double-zipped", StringComparison.OrdinalIgnoreCase))
+                        {
+                            logInfo($"[SMAPI] 匹配到最新发布包: {name}");
+                            return url;
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                logWarn?.Invoke($"[SMAPI] GitHub API 查询失败（{ex.Message}），正在尝试 302 重定向探测最新版本...");
+            }
+
+            // 2. 兜底通道：/releases/latest 302 重定向（按 GITHUB_MIRROR 配置依次尝试）
+            var redirectCandidates = DownloadHelper.BuildCandidateUrls(
+                LatestReleasePageUrl,
+                DownloadHelper.GetConfiguredGitHubMirror(),
+                includeBuiltInFallback: true);
+            foreach (var pageUrl in redirectCandidates)
+            {
+                try
+                {
+                    using var redirectReq = new HttpRequestMessage(HttpMethod.Get, pageUrl)
+                    {
+                        Version = HttpVersion.Version11,
+                        VersionPolicy = HttpVersionPolicy.RequestVersionExact
+                    };
+                    redirectReq.Headers.UserAgent.ParseAdd(UserAgentHeader);
+                    using var redirectResp = http.SendAsync(redirectReq, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+                    var location = redirectResp.Headers.Location?.ToString();
+                    var tag = ExtractReleaseTagFromLocation(location);
+                    if (!string.IsNullOrWhiteSpace(tag))
+                    {
+                        var cleanTag = tag.TrimStart('v', 'V');
+                        logInfo($"[SMAPI] 通过重定向探测到最新版本: {cleanTag}");
+                        return $"https://github.com/Pathoschild/SMAPI/releases/download/{cleanTag}/SMAPI-{cleanTag}-installer.zip";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logWarn?.Invoke($"[SMAPI] 重定向探测失败 ({pageUrl}): {ex.Message}");
+                }
             }
         }
+        finally
+        {
+            // HttpClient(handler, disposeHandler) 会按标志释放 handler
+        }
 
-        throw new InvalidDataException("未能从 SMAPI GitHub Releases 找到可用的 installer.zip 资产。");
+        // 3. 终极兜底：回退内置稳定版本，绝不卡死在查询阶段
+        logWarn?.Invoke($"[SMAPI] 无法在线查询 SMAPI 最新版本，自动回退至内置稳定版本 {DefaultSmapiFallbackVersion}。");
+        return $"https://github.com/Pathoschild/SMAPI/releases/download/{DefaultSmapiFallbackVersion}/SMAPI-{DefaultSmapiFallbackVersion}-installer.zip";
+    }
+
+    private static string? ExtractReleaseTagFromLocation(string? location)
+    {
+        if (string.IsNullOrWhiteSpace(location))
+        {
+            return null;
+        }
+        const string marker = "/releases/tag/";
+        var idx = location.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0)
+        {
+            return null;
+        }
+        var tag = location[(idx + marker.Length)..].Trim().Trim('/');
+        var cut = tag.IndexOfAny(new[] { '?', '#' });
+        if (cut >= 0)
+        {
+            tag = tag[..cut];
+        }
+        return string.IsNullOrWhiteSpace(tag) ? null : tag;
     }
 
     /// <summary>
@@ -263,18 +354,27 @@ public static class SmapiInstaller
                 $"未在 {fullGameDir} 检测到 SMAPI，且 mods.autoInstallSmapi 已关闭。请运行 --install-smapi 或配置 mods.smapiZipPath。");
         }
 
-        var url = ResolveDownloadUrl(cfg, logInfo);
+        var hasExplicitDownloadUrl = !string.IsNullOrWhiteSpace(cfg.SmapiDownloadUrl);
+        var url = ResolveDownloadUrl(cfg, logInfo, logWarn);
         var tempZip = Path.Combine(Path.GetTempPath(), $"smapi-installer-{Guid.NewGuid():N}.zip");
         try
         {
-            logInfo($"[SMAPI] 正在下载安装包: {url}");
-            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(3) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd(UserAgentHeader);
-            using var response = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-            response.EnsureSuccessStatusCode();
-            using (var fs = File.Create(tempZip))
+            try
             {
-                response.Content.CopyToAsync(fs).GetAwaiter().GetResult();
+                DownloadHelper.DownloadFileWithFallback(
+                    url,
+                    tempZip,
+                    logInfo,
+                    logWarn,
+                    logTag: "SMAPI",
+                    explicitMirror: hasExplicitDownloadUrl ? "off" : DownloadHelper.GetConfiguredGitHubMirror(),
+                    includeBuiltInFallback: !hasExplicitDownloadUrl);
+            }
+            catch (Exception ex)
+            {
+                throw new InvalidOperationException(
+                    $"SMAPI 安装包下载失败: {ex.Message} 可设置环境变量 GITHUB_MIRROR、SMAPI_DOWNLOAD_URL，或使用 --smapi-zip 指定本地离线安装包。",
+                    ex);
             }
 
             InstallFromZip(

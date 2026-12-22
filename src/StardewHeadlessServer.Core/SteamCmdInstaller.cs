@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Runtime.InteropServices;
 
@@ -445,18 +446,19 @@ public static class SteamCmdInstaller
         }
 
         var archivePath = Path.Combine(ddDir, assetName);
-        logInfo($"[STEAM] 未检测到 DepotDownloader，正在从官方/镜像地址下载: {url}");
+        var hasExplicitUrl = !string.IsNullOrWhiteSpace(cfg.DepotDownloaderDownloadUrl);
+        logInfo($"[STEAM] 未检测到 DepotDownloader，准备下载至: {ddDir}");
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("StardewHeadlessServer");
-            using var response = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-            response.EnsureSuccessStatusCode();
-            using (var fs = File.Create(archivePath))
-            {
-                response.Content.CopyToAsync(fs).GetAwaiter().GetResult();
-            }
+            DownloadHelper.DownloadFileWithFallback(
+                url,
+                archivePath,
+                logInfo,
+                msg => logInfo($"[WARN] {msg}"),
+                logTag: "STEAM",
+                explicitMirror: hasExplicitUrl ? "off" : DownloadHelper.GetConfiguredGitHubMirror(),
+                includeBuiltInFallback: !hasExplicitUrl);
 
             ZipFile.ExtractToDirectory(archivePath, ddDir, overwriteFiles: true);
             if (!OperatingSystem.IsWindows())
@@ -534,8 +536,13 @@ public static class SteamCmdInstaller
         {
             using var handler = new HttpClientHandler { AllowAutoRedirect = false };
             using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(10) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("StardewHeadlessServer");
-            using var response = http.GetAsync(DepotDownloaderLatestUrl, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
+            using var request = new HttpRequestMessage(HttpMethod.Get, DepotDownloaderLatestUrl)
+            {
+                Version = HttpVersion.Version11,
+                VersionPolicy = HttpVersionPolicy.RequestVersionExact
+            };
+            request.Headers.UserAgent.ParseAdd("StardewHeadlessServer");
+            using var response = http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
             var location = response.Headers.Location?.ToString();
             if (string.IsNullOrWhiteSpace(location))
             {
@@ -684,17 +691,18 @@ public static class SteamCmdInstaller
         }
 
         var archivePath = Path.Combine(toolDir, archiveName);
-        logInfo($"[STEAMCMD] 未检测到 steamcmd，正在从 Valve 官方地址下载: {url}");
+        logInfo($"[STEAMCMD] 未检测到 steamcmd，准备从 Valve 官方地址下载: {url}");
 
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(120) };
-            using var response = http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult();
-            response.EnsureSuccessStatusCode();
-            using (var fs = File.Create(archivePath))
-            {
-                response.Content.CopyToAsync(fs).GetAwaiter().GetResult();
-            }
+            DownloadHelper.DownloadFileWithFallback(
+                url,
+                archivePath,
+                logInfo,
+                msg => logInfo($"[WARN] {msg}"),
+                logTag: "STEAMCMD",
+                explicitMirror: "off",
+                includeBuiltInFallback: false);
 
             if (OperatingSystem.IsWindows())
             {

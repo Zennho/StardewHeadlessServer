@@ -59,6 +59,7 @@ RUN chmod +x /app/entrypoint.sh
 
 ENV STEAMCMD_ENABLED=true \
     STEAMCMD_BACKEND=auto \
+    GITHUB_MIRROR="${GITHUB_MIRROR}" \
     DEPOTDOWNLOADER_PATH=/opt/depotdownloader/DepotDownloader \
     STEAMCMD_PATH=/opt/steamcmd/steamcmd.sh \
     STEAMCMD_DIR=/data/steamcmd \

@@ -353,6 +353,7 @@ See [`server.example.json`](server.example.json) for the reference template (JSO
 | Game Directory | `STARDEW_GAME_DIR` | Game assembly directory |
 | Steam Downloader | `STEAMCMD_ENABLED`, `STEAMCMD_AUTO_UPDATE`, `STEAMCMD_BACKEND`, `DEPOTDOWNLOADER_PATH`, `DEPOTDOWNLOADER_VERSION`, `DEPOTDOWNLOADER_DOWNLOAD_URL`, `STEAMCMD_PATH`, `STEAMCMD_DIR`, `STEAM_INSTALL_DIR` | Backend selection, behavior & paths |
 | Steam Credentials | `STEAM_USERNAME`, `STEAM_PASSWORD`, `STEAM_GUARD_CODE`, `STEAM_QR`, `STEAM_NO_MOBILE` | Account name, in-memory special-char-safe password, QR & 2FA code options |
+| Download Mirror | `GITHUB_MIRROR` | GitHub mirror prefix (e.g. `https://gh-proxy.org/`; set `off` to disable built-in fallback mirror) |
 | SMAPI / Mods | `MODS_ENABLED`, `MODS_DIR`, `SMAPI_AUTO_INSTALL`, `SMAPI_VERSION`, `SMAPI_ZIP_PATH`, `SMAPI_DOWNLOAD_URL`, `MODS_SKIP_DRAW` | SMAPI mode and installer settings |
 | File Logging | `LOG_TO_FILE`, `LOG_DIR`, `LOG_MAX_SIZE_MB`, `LOG_MAX_FILES` | Rolling log toggle, path, size & retention |
 | Update Check | `UPDATE_CHECK_ENABLED`, `UPDATE_CHECK_REPO`, `UPDATE_CHECK_TIMEOUT_SECONDS`, `UPDATE_CHECK_PRERELEASE` | Update checker toggle, repo, timeout & prerelease |

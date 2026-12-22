@@ -1372,5 +1372,6 @@ public sealed class ServerConfig
           STEAM_USERNAME                  正版 Steam 登录账户名称
           STEAM_PASSWORD                  仅在内存中读取用于登录（支持特殊字符，切勿写入配置文件）
           STEAM_GUARD_CODE                可选 Steam Guard 一次性验证码（仅 SteamCMD 兼容后端）
+          GITHUB_MIRROR                   GitHub 加速镜像前缀（如 https://gh-proxy.org/；设为 off 禁用内置备用镜像回退）
         """;
 }
