@@ -81,7 +81,7 @@ RUN chmod +x /app/stardew-headless
 FROM runtime-base AS from-release
 ARG GITHUB_MIRROR
 ARG GITHUB_REPO=Zennho/StardewHeadlessServer
-ARG RELEASE_VERSION=v1.7.1
+ARG RELEASE_VERSION=v1.8.0
 ARG RELEASE_DOWNLOAD_URL=""
 RUN set -eu \
     && MIRROR_PREFIX="" \

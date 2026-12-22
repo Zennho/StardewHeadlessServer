@@ -1,7 +1,7 @@
 {
   "Name": "StardewHeadlessServer Bridge",
   "Author": "StardewHeadlessServer",
-  "Version": "1.7.1",
+  "Version": "1.8.0",
   "Description": "Built-in headless dedicated server bridge for StardewHeadlessServer.",
   "UniqueID": "StardewHeadlessServer.Bridge",
   "EntryDll": "StardewHeadlessServer.Mod.dll",
