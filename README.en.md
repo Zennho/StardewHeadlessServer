@@ -18,7 +18,7 @@
 
 [简体中文](README.md) · **English**
 
-[Features](#key-features) · [Comparison](#comparison) · [Architecture](#dual-mode-architecture) · [Quick Start](#quick-start) · [Connecting](#how-to-connect) · [SMAPI / Mods](#smapi--mod-support-optional-dual-mode) · [Configuration](#configuration-environment-variables--cli) · [Commands](#in-game--commands--console) · [FAQ](#faq) · [License](#license)
+[Demo Server](#free-demo-server) · [Features](#key-features) · [Comparison](#comparison) · [Architecture](#dual-mode-architecture) · [Quick Start](#quick-start) · [Connecting](#how-to-connect) · [SMAPI / Mods](#smapi--mod-support-optional-dual-mode) · [Configuration](#configuration-environment-variables--cli) · [Commands](#in-game--commands--console) · [FAQ](#faq) · [License](#license)
 
 </div>
 
@@ -27,6 +27,19 @@
 **StardewHeadlessServer** is a pure C# headless dedicated host built on top of the official `.NET 6.0` Stardew Valley `1.6.15` assemblies. It lets you run an unattended multiplayer farm 24/7 on a Linux VPS, NAS, Docker container, or desktop machine.
 
 > **Disclaimer**: This repository does **not** contain any copyrighted game `.dll`, `.dylib`, `.so`, `.xnb` assets, or decompiled source code. You must own a legitimate copy of Stardew Valley.
+
+---
+
+## Free Demo Server
+
+A public free trial server is live for anyone who wants to try headless dedicated multiplayer hosting right away:
+
+- **Server Address**: `124.220.14.71` (default UDP port `24642`; enter either `124.220.14.71` or `124.220.14.71:24642`)
+- **Game Version**: Official Stardew Valley `1.6.15`
+- **How to Join**: Launch the game → **Co-op** → **Join LAN Game** → enter `124.220.14.71`
+
+> [!NOTE]
+> This public server is intended for trial and testing; saves may be maintained or reset periodically. See [How to Connect](#how-to-connect) for more details.
 
 ---
 
