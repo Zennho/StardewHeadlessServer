@@ -190,6 +190,7 @@ public sealed class HeadlessSessionController
 
         CommandExecutor.EnsureCabins(cfg.StartingCabins);
         CommandExecutor.SyncHostHouseUpgradeLevel();
+        CommandExecutor.DrainHostMailbox();
 
         if (Game1.server == null)
         {
@@ -348,6 +349,7 @@ public sealed class HeadlessSessionController
                 && Game1.activeClickableMenu is not ReadyCheckDialog)
             {
                 CommandExecutor.SyncHostHouseUpgradeLevel();
+                CommandExecutor.DrainHostMailbox();
             }
         }
 
@@ -397,6 +399,7 @@ public sealed class HeadlessSessionController
         ServerRuntimeState.LogInfo(
             $"[NEWDAY] 已进入新的一天: Y{Game1.year} {Game1.currentSeason} {Game1.dayOfMonth}");
         CommandExecutor.SyncHostHouseUpgradeLevel();
+        CommandExecutor.DrainHostMailbox();
         if (ServerRuntimeState.Config.MaxBackups > 0)
         {
             SaveHelper.TryCreateBackup($"Y{Game1.year}_{Game1.currentSeason}_D{Game1.dayOfMonth}", out _, out _);

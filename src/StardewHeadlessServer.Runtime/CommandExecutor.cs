@@ -803,6 +803,49 @@ public static class CommandExecutor
     }
 
     /// <summary>
+    /// 自动签收虚拟主机（MasterPlayer）未读邮箱中的邮件并标记为已读（写入 mailReceived），
+    /// 不打开 LetterViewerMenu，避免触发附件金币/物品/任务或共享钱包重复加钱。
+    /// 解决原版 DedicatedServer 房主从不读邮箱导致 *n spring_2_1（春 2 日威利赠竹鱼竿事件 739330）等
+    /// 依赖房主已读邮件的联机事件对晚进服/未读邮箱玩家失效的问题。
+    /// </summary>
+    /// <returns>本次新记入 MasterPlayer.mailReceived 的邮件数量。</returns>
+    public static int DrainHostMailbox()
+    {
+        if (Game1.netWorldState?.Value == null)
+        {
+            return 0;
+        }
+
+        var host = Game1.MasterPlayer;
+        if (host?.mailbox == null || host.mailReceived == null)
+        {
+            return 0;
+        }
+
+        try
+        {
+            var received = HostMailboxHelper.DrainMailbox(
+                host.mailbox,
+                id => host.mailReceived.Contains(id),
+                id => host.mailReceived.Add(id),
+                Game1.year,
+                Game1.currentSeason,
+                Game1.dayOfMonth);
+            if (received.Count > 0)
+            {
+                ServerRuntimeState.LogInfo(
+                    $"[MAIL] 虚拟主机已自动签收 {received.Count} 封邮件: {string.Join(", ", received)}");
+            }
+            return received.Count;
+        }
+        catch (Exception ex)
+        {
+            ServerRuntimeState.LogWarn($"[MAIL] 虚拟主机自动签收邮箱失败: {ex.Message}");
+            return 0;
+        }
+    }
+
+    /// <summary>
     /// 检查所有玩家（在线与离线）的房子等级，自动将房主主农舍同步至最高等级（最高 Lv.3）；
     /// 达到满级时自动确保地窖已分配并开放入口。
     /// </summary>
