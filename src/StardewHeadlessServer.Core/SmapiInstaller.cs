@@ -7,6 +7,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace StardewHeadlessServer.Core;
 
@@ -471,6 +472,128 @@ public static class SmapiInstaller
 
         logInfo($"[SMAPI] 已解压核心文件 {extractedGameFiles} 个" +
             (extractedConsoleModFiles > 0 ? $"，并补充 ConsoleCommands Mod 文件 {extractedConsoleModFiles} 个。" : "。"));
+    }
+
+    /// <summary>
+    /// 将高对比度控制台配色非破坏性地同步写入 smapi-internal/config.user.json（保留用户其它自定义项）。
+    /// 解决 SMAPI 默认 DarkGray/Gray 在深/浅背景终端下过暗或过浅、难以辨识的问题。
+    /// </summary>
+    public static bool EnsureConsoleColorScheme(
+        string gameDir,
+        string? colorMode,
+        Action<string> logInfo,
+        Action<string> logWarn,
+        Func<string, string?>? getEnv = null,
+        bool? isRedirected = null)
+    {
+        if (string.IsNullOrWhiteSpace(gameDir))
+        {
+            return false;
+        }
+
+        var internalDir = Path.Combine(Path.GetFullPath(gameDir), "smapi-internal");
+        if (!Directory.Exists(internalDir))
+        {
+            return false;
+        }
+
+        var normalized = ConsoleLogFormatter.NormalizeColorMode(colorMode);
+        var env = getEnv ?? Environment.GetEnvironmentVariable;
+        string useScheme;
+        if (normalized == "none")
+        {
+            useScheme = "None";
+        }
+        else if (normalized == "dark")
+        {
+            useScheme = "DarkBackground";
+        }
+        else if (normalized == "light")
+        {
+            useScheme = "LightBackground";
+        }
+        else
+        {
+            var resolved = ConsoleLogFormatter.ResolveEffectiveMode("auto", isErrorStream: false, getEnv: env, isRedirected: isRedirected);
+            if (resolved == ConsoleLogFormatter.ResolvedColorMode.None)
+            {
+                useScheme = "None";
+            }
+            else if (resolved == ConsoleLogFormatter.ResolvedColorMode.Light)
+            {
+                useScheme = "LightBackground";
+            }
+            else
+            {
+                useScheme = "AutoDetect";
+            }
+        }
+
+        var userConfigPath = Path.Combine(internalDir, "config.user.json");
+        try
+        {
+            JsonObject root;
+            string? existingRaw = null;
+            if (File.Exists(userConfigPath))
+            {
+                existingRaw = File.ReadAllText(userConfigPath);
+                root = JsonNode.Parse(
+                    existingRaw,
+                    documentOptions: new JsonDocumentOptions
+                    {
+                        CommentHandling = JsonCommentHandling.Skip,
+                        AllowTrailingCommas = true
+                    }) as JsonObject ?? new JsonObject();
+            }
+            else
+            {
+                root = new JsonObject();
+            }
+
+            var consoleColors = root["ConsoleColors"] as JsonObject ?? new JsonObject();
+            var schemes = consoleColors["Schemes"] as JsonObject ?? new JsonObject();
+
+            consoleColors["UseScheme"] = useScheme;
+            schemes["DarkBackground"] = new JsonObject
+            {
+                ["Trace"] = "Gray",
+                ["Debug"] = "Cyan",
+                ["Info"] = "White",
+                ["Warn"] = "Yellow",
+                ["Error"] = "Red",
+                ["Alert"] = "Magenta",
+                ["Success"] = "Green"
+            };
+            schemes["LightBackground"] = new JsonObject
+            {
+                ["Trace"] = "DarkGray",
+                ["Debug"] = "DarkBlue",
+                ["Info"] = "Black",
+                ["Warn"] = "DarkYellow",
+                ["Error"] = "DarkRed",
+                ["Alert"] = "DarkMagenta",
+                ["Success"] = "DarkGreen"
+            };
+            consoleColors["Schemes"] = schemes;
+            root["ConsoleColors"] = consoleColors;
+
+            var serialized = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine;
+            if (existingRaw != null && string.Equals(existingRaw, serialized, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            var tmp = userConfigPath + ".tmp";
+            File.WriteAllText(tmp, serialized);
+            File.Move(tmp, userConfigPath, overwrite: true);
+            logInfo($"[SMAPI] 已同步高对比度控制台配色方案: UseScheme={useScheme} ({userConfigPath})");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logWarn($"[SMAPI] 同步控制台配色方案失败（将继续使用 SMAPI 默认配色）: {ex.Message}");
+            return false;
+        }
     }
 
     private static bool IsTopLevelSmapiFile(string relPath)

@@ -66,6 +66,21 @@ public static class SmapiProcessSupervisor
         // 将最终合并后的有效配置快照写入磁盘（含 CLI 与环境变量覆盖，不含任何密码）
         cfg.WriteSnapshotToFile(effectiveConfigPath);
 
+        // 同步高对比度控制台配色方案到 smapi-internal/config.user.json（保留用户其它自定义项）
+        SmapiInstaller.EnsureConsoleColorScheme(
+            gameDir,
+            cfg.Logging.ColorMode,
+            msg =>
+            {
+                fileLogger?.Write("INFO", msg);
+                ConsoleLogFormatter.WriteLine("INFO", msg, cfg.Logging.ColorMode);
+            },
+            msg =>
+            {
+                fileLogger?.Write("WARN", msg);
+                ConsoleLogFormatter.WriteLine("WARN", msg, cfg.Logging.ColorMode, useErrorStream: true);
+            });
+
         var smapiExe = SmapiInstaller.GetSmapiExecutablePath(gameDir);
         if (!File.Exists(smapiExe))
         {
@@ -90,6 +105,7 @@ public static class SmapiProcessSupervisor
         psi.Environment["STARDEW_HEADLESS_CONFIG"] = cfg.ConfigPath;
         psi.Environment["STARDEW_HEADLESS_RUNTIME_CONFIG"] = effectiveConfigPath;
         psi.Environment["STARDEW_HEADLESS_SHUTDOWN_SIGNAL"] = signalPath;
+        psi.Environment["STARDEW_HEADLESS_LOG_COLOR"] = cfg.Logging.ColorMode;
         psi.Environment["SDL_VIDEODRIVER"] = "dummy";
         psi.Environment["SDL_AUDIODRIVER"] = "dummy";
         if (OperatingSystem.IsMacOS())
@@ -106,7 +122,7 @@ public static class SmapiProcessSupervisor
 
         var startMsg = $"[SUPERVISOR] 启动 SMAPI 模式: exe={smapiExe}, modsDir={fullModsDir}, saveDir={fullSaveDir}";
         fileLogger?.Write("INFO", startMsg);
-        Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {startMsg}");
+        ConsoleLogFormatter.WriteLine("INFO", startMsg, cfg.Logging.ColorMode);
 
         using var proc = Process.Start(psi)
             ?? throw new InvalidOperationException($"无法启动 SMAPI 子进程: {smapiExe}");
@@ -120,7 +136,7 @@ public static class SmapiProcessSupervisor
             }
             var shutdownMsg = $"[SUPERVISOR] 收到 {reason}，正在通知 SMAPI 桥接 Mod 优雅存盘退出...";
             fileLogger?.Write("INFO", shutdownMsg);
-            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {shutdownMsg}");
+            ConsoleLogFormatter.WriteLine("INFO", shutdownMsg, cfg.Logging.ColorMode);
             try
             {
                 Directory.CreateDirectory(runtimeDir);
@@ -130,7 +146,7 @@ public static class SmapiProcessSupervisor
             {
                 var warnMsg = $"[SUPERVISOR] 写入停服信号失败: {ex.Message}";
                 fileLogger?.Write("WARN", warnMsg);
-                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {warnMsg}");
+                ConsoleLogFormatter.WriteLine("WARN", warnMsg, cfg.Logging.ColorMode, useErrorStream: true);
             }
         }
 
@@ -154,7 +170,7 @@ public static class SmapiProcessSupervisor
                     {
                         var timeoutMsg = $"[SUPERVISOR] 等待子进程优雅退出超时（{GracefulShutdownTimeoutMs / 1000}s），执行强制终止。";
                         fileLogger?.Write("WARN", timeoutMsg);
-                        Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {timeoutMsg}");
+                        ConsoleLogFormatter.WriteLine("WARN", timeoutMsg, cfg.Logging.ColorMode, useErrorStream: true);
                         try
                         {
                             proc.Kill(entireProcessTree: true);

@@ -32,7 +32,7 @@ internal static class StartupHook
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"[StardewHeadless StartupHook] 初始化告警: {ex.Message}");
+            ConsoleLogFormatter.WriteLine("WARN", $"[StartupHook] 初始化告警: {ex.Message}", GetLogColorMode(), useErrorStream: true);
         }
     }
 
@@ -61,8 +61,8 @@ internal static class StartupHook
                 {
                     _windowShowPatched = HeadlessNullGl.Install(
                         assembly,
-                        msg => Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] [StartupHook] {msg}"),
-                        msg => Console.Error.WriteLine($"[StardewHeadless StartupHook] {msg}"));
+                        msg => ConsoleLogFormatter.WriteLine("INFO", $"[StartupHook] {msg}", GetLogColorMode()),
+                        msg => ConsoleLogFormatter.WriteLine("WARN", $"[StartupHook] {msg}", GetLogColorMode(), useErrorStream: true));
                 }
             }
         }
@@ -100,13 +100,18 @@ internal static class StartupHook
                 return false;
             }
             sdkField.SetValue(null, nullSdk);
-            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] [StartupHook] 已预置 NullSDKHelper（与 Steam 客户端完全隔离，支持同机双开直连）。");
+            ConsoleLogFormatter.WriteLine("INFO", "[StartupHook] 已预置 NullSDKHelper（与 Steam 客户端完全隔离，支持同机双开直连）。", GetLogColorMode());
             return true;
         }
         catch (Exception ex)
         {
-            Console.Error.WriteLine($"[StardewHeadless StartupHook] 注入 NullSDKHelper 告警: {ex.Message}");
+            ConsoleLogFormatter.WriteLine("WARN", $"[StartupHook] 注入 NullSDKHelper 告警: {ex.Message}", GetLogColorMode(), useErrorStream: true);
             return false;
         }
     }
+
+    private static string GetLogColorMode() =>
+        Environment.GetEnvironmentVariable("STARDEW_HEADLESS_LOG_COLOR")
+        ?? Environment.GetEnvironmentVariable("LOG_COLOR")
+        ?? "auto";
 }

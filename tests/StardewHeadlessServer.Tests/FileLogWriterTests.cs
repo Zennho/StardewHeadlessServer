@@ -1,20 +1,31 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using System.Text.Json.Nodes;
 using StardewHeadlessServer.Core;
 using Xunit;
 
 namespace StardewHeadlessServer.Tests;
 
 /// <summary>
-/// FileLogWriter 滚动文件日志与 ServerConfig.Logging 配置单元测试。
+/// FileLogWriter Minecraft 风格滚动归档日志、ConsoleLogFormatter 终端着色、
+/// SMAPI 配色同步与 ServerConfig.Logging 配置单元测试。
 /// </summary>
 [Collection("EnvVars")]
 public class FileLogWriterTests
 {
+    private static string ReadGzipUtf8(string gzPath)
+    {
+        using var fs = File.OpenRead(gzPath);
+        using var gz = new GZipStream(fs, CompressionMode.Decompress);
+        using var reader = new StreamReader(gz, Encoding.UTF8);
+        return reader.ReadToEnd();
+    }
+
     [Fact]
-    public void FileLogWriter_WritesTimestampedUtf8WithoutBomAndMultiline()
+    public void FileLogWriter_WritesLatestLogUtf8WithoutBomAndMultiline()
     {
         var tmp = Path.Combine(Path.GetTempPath(), $"sd_log_utf8_{Guid.NewGuid():N}");
         var logDir = Path.Combine(tmp, "nested", "logs");
@@ -24,13 +35,14 @@ public class FileLogWriterTests
             using (var writer = new FileLogWriter(logDir, "server", maxFileSizeBytes: 1024 * 1024, maxFiles: 10, () => fixedTime))
             {
                 Assert.True(Directory.Exists(logDir));
+                Assert.Equal("latest.log", writer.LatestFileName);
                 writer.Write("INFO", "服务器启动完成");
                 writer.Write("ERROR", "发生异常\n  at Test.Method()");
                 Assert.Equal(2, writer.TotalLinesWritten);
-                Assert.Equal(Path.Combine(logDir, "server-20261220.log"), writer.CurrentFilePath);
+                Assert.Equal(Path.Combine(logDir, "latest.log"), writer.CurrentFilePath);
             }
 
-            var path = Path.Combine(logDir, "server-20261220.log");
+            var path = Path.Combine(logDir, "latest.log");
             Assert.True(File.Exists(path));
 
             var rawBytes = File.ReadAllBytes(path);
@@ -51,7 +63,7 @@ public class FileLogWriterTests
     }
 
     [Fact]
-    public void FileLogWriter_AppendsToExistingFileOnRestart()
+    public void FileLogWriter_AppendsSameDayOnRestartAndArchivesPreviousDayOnStartup()
     {
         var tmp = Path.Combine(Path.GetTempPath(), $"sd_log_append_{Guid.NewGuid():N}");
         try
@@ -62,17 +74,35 @@ public class FileLogWriterTests
                 w1.Write("INFO", "first-boot");
             }
 
+            // 同日重启续写到 latest.log
             t = t.AddMinutes(5);
             using (var w2 = new FileLogWriter(tmp, "server", maxFileSizeBytes: 10 * 1024, maxFiles: 10, () => t))
             {
                 w2.Write("INFO", "second-boot");
-                Assert.Equal(Path.Combine(tmp, "server-20261220.log"), w2.CurrentFilePath);
+                Assert.Equal(Path.Combine(tmp, "latest.log"), w2.CurrentFilePath);
             }
 
-            var content = File.ReadAllText(Path.Combine(tmp, "server-20261220.log"), Encoding.UTF8);
+            var content = File.ReadAllText(Path.Combine(tmp, "latest.log"), Encoding.UTF8);
             Assert.Contains("first-boot", content);
             Assert.Contains("second-boot", content);
-            Assert.Single(Directory.GetFiles(tmp, "server-*.log"));
+            Assert.Empty(Directory.GetFiles(tmp, "*.log.gz"));
+
+            // 次日重启时自动把前一日 latest.log 压缩归档并开启新 latest.log
+            t = new DateTime(2026, 12, 21, 8, 0, 0);
+            using (var w3 = new FileLogWriter(tmp, "server", maxFileSizeBytes: 10 * 1024, maxFiles: 10, () => t))
+            {
+                w3.Write("INFO", "next-day-boot");
+            }
+
+            var archivePath = Path.Combine(tmp, "server-2026-12-20-1.log.gz");
+            Assert.True(File.Exists(archivePath));
+            var archivedContent = ReadGzipUtf8(archivePath);
+            Assert.Contains("first-boot", archivedContent);
+            Assert.Contains("second-boot", archivedContent);
+
+            var newLatest = File.ReadAllText(Path.Combine(tmp, "latest.log"), Encoding.UTF8);
+            Assert.DoesNotContain("first-boot", newLatest);
+            Assert.Contains("next-day-boot", newLatest);
         }
         finally
         {
@@ -84,22 +114,28 @@ public class FileLogWriterTests
     }
 
     [Fact]
-    public void FileLogWriter_RollsOverWhenDateChanges()
+    public void FileLogWriter_RollsOverAndCompressesWhenDateChanges()
     {
         var tmp = Path.Combine(Path.GetTempPath(), $"sd_log_date_{Guid.NewGuid():N}");
         try
         {
             var now = new DateTime(2026, 12, 20, 23, 59, 59);
             using var writer = new FileLogWriter(tmp, "smapi", maxFileSizeBytes: 10 * 1024, maxFiles: 10, () => now);
+            Assert.Equal("smapi-latest.log", writer.LatestFileName);
             writer.Write("INFO", "day-one");
-            Assert.Equal(Path.Combine(tmp, "smapi-20261220.log"), writer.CurrentFilePath);
+            Assert.Equal(Path.Combine(tmp, "smapi-latest.log"), writer.CurrentFilePath);
 
             now = new DateTime(2026, 12, 21, 0, 0, 1);
             writer.Write("INFO", "day-two");
-            Assert.Equal(Path.Combine(tmp, "smapi-20261221.log"), writer.CurrentFilePath);
+            Assert.Equal(Path.Combine(tmp, "smapi-latest.log"), writer.CurrentFilePath);
 
-            Assert.Contains("day-one", File.ReadAllText(Path.Combine(tmp, "smapi-20261220.log")));
-            Assert.Contains("day-two", File.ReadAllText(Path.Combine(tmp, "smapi-20261221.log")));
+            var dayOneArchive = Path.Combine(tmp, "smapi-2026-12-20-1.log.gz");
+            Assert.True(File.Exists(dayOneArchive));
+            Assert.Contains("day-one", ReadGzipUtf8(dayOneArchive));
+
+            var latestText = File.ReadAllText(Path.Combine(tmp, "smapi-latest.log"), Encoding.UTF8);
+            Assert.DoesNotContain("day-one", latestText);
+            Assert.Contains("day-two", latestText);
         }
         finally
         {
@@ -111,7 +147,7 @@ public class FileLogWriterTests
     }
 
     [Fact]
-    public void FileLogWriter_RollsOverBySizeAndResumesNextPartOnRestart()
+    public void FileLogWriter_RollsOverBySizeAndSupportsUncompressedArchives()
     {
         var tmp = Path.Combine(Path.GetTempPath(), $"sd_log_size_{Guid.NewGuid():N}");
         try
@@ -119,33 +155,31 @@ public class FileLogWriterTests
             var now = new DateTime(2026, 12, 20, 12, 0, 0);
             var payload = new string('X', 80); // 单行约 115 字节，200 字节上限可容纳 1 行
 
-            using (var w1 = new FileLogWriter(tmp, "server", maxFileSizeBytes: 200, maxFiles: 10, () => now))
+            using (var w1 = new FileLogWriter(tmp, "server", maxFileSizeBytes: 200, maxFiles: 10, () => now, compressOldLogs: true))
             {
                 w1.Write("INFO", payload);
-                Assert.EndsWith("server-20261220.log", w1.CurrentFilePath);
+                Assert.EndsWith("latest.log", w1.CurrentFilePath);
 
                 w1.Write("INFO", payload);
-                Assert.EndsWith("server-20261220.1.log", w1.CurrentFilePath);
+                Assert.True(File.Exists(Path.Combine(tmp, "server-2026-12-20-1.log.gz")));
 
                 w1.Write("INFO", payload);
-                Assert.EndsWith("server-20261220.2.log", w1.CurrentFilePath);
+                Assert.True(File.Exists(Path.Combine(tmp, "server-2026-12-20-2.log.gz")));
             }
 
-            // 模拟重启：当天最大分卷 .2.log 已超过或接近上限，写入超过阈值的内容应自动开新分卷 .3.log
-            // 先把 .2.log 补满到 >= 200 字节，验证重启直接跳过已满文件创建 .3.log
-            File.AppendAllText(Path.Combine(tmp, "server-20261220.2.log"), new string('Y', 120));
+            // 模拟重启且关闭压缩：将 latest.log 补满到 >= 200 字节，重启时自动归档为明文 -3.log
+            File.AppendAllText(Path.Combine(tmp, "latest.log"), new string('Y', 120));
 
-            using (var w2 = new FileLogWriter(tmp, "server", maxFileSizeBytes: 200, maxFiles: 10, () => now))
+            using (var w2 = new FileLogWriter(tmp, "server", maxFileSizeBytes: 200, maxFiles: 10, () => now, compressOldLogs: false))
             {
                 w2.Write("INFO", "after-restart");
-                Assert.EndsWith("server-20261220.3.log", w2.CurrentFilePath);
+                Assert.EndsWith("latest.log", w2.CurrentFilePath);
             }
 
-            Assert.True(File.Exists(Path.Combine(tmp, "server-20261220.log")));
-            Assert.True(File.Exists(Path.Combine(tmp, "server-20261220.1.log")));
-            Assert.True(File.Exists(Path.Combine(tmp, "server-20261220.2.log")));
-            Assert.True(File.Exists(Path.Combine(tmp, "server-20261220.3.log")));
-            Assert.Contains("after-restart", File.ReadAllText(Path.Combine(tmp, "server-20261220.3.log")));
+            Assert.True(File.Exists(Path.Combine(tmp, "server-2026-12-20-1.log.gz")));
+            Assert.True(File.Exists(Path.Combine(tmp, "server-2026-12-20-2.log.gz")));
+            Assert.True(File.Exists(Path.Combine(tmp, "server-2026-12-20-3.log")));
+            Assert.Contains("after-restart", File.ReadAllText(Path.Combine(tmp, "latest.log")));
         }
         finally
         {
@@ -157,21 +191,23 @@ public class FileLogWriterTests
     }
 
     [Fact]
-    public void FileLogWriter_PrunesOldFilesAndPreservesUnrelatedFiles()
+    public void FileLogWriter_PrunesOldAndLegacyArchivesAndPreservesUnrelatedFiles()
     {
         var tmp = Path.Combine(Path.GetTempPath(), $"sd_log_prune_{Guid.NewGuid():N}");
         Directory.CreateDirectory(tmp);
         try
         {
-            // 放入无关文件与不同前缀文件，验证清理逻辑绝不误删
+            // 放入无关文件、不同前缀文件、旧版格式文件，验证清理逻辑绝不误删无关文件
             var otherLog = Path.Combine(tmp, "other.log");
-            var smapiLog = Path.Combine(tmp, "smapi-20261201.log");
+            var smapiLog = Path.Combine(tmp, "smapi-2026-12-01-1.log.gz");
             var malformedLog = Path.Combine(tmp, "server-20261201.01.log");
             var invalidDateLog = Path.Combine(tmp, "server-20260230.log");
+            var legacyOldLog = Path.Combine(tmp, "server-20261205.log");
             File.WriteAllText(otherLog, "keep-me");
             File.WriteAllText(smapiLog, "keep-smapi");
             File.WriteAllText(malformedLog, "keep-malformed");
             File.WriteAllText(invalidDateLog, "keep-invalid");
+            File.WriteAllText(legacyOldLog, "prune-legacy");
 
             var now = new DateTime(2026, 12, 10, 8, 0, 0);
             using var writer = new FileLogWriter(tmp, "server", maxFileSizeBytes: 1024 * 1024, maxFiles: 3, () => now);
@@ -183,15 +219,21 @@ public class FileLogWriterTests
             writer.Write("INFO", "d12");
             now = now.AddDays(1);
             writer.Write("INFO", "d13");
+            now = now.AddDays(1);
+            writer.Write("INFO", "d14");
 
-            var remainingServerLogs = Directory.GetFiles(tmp, "server-202612*.log")
+            var remainingArchives = Directory.GetFiles(tmp)
                 .Select(Path.GetFileName)
-                .Where(n => FileLogWriter.TryParseLogFileName(n!, "server", out _, out _))
+                .Where(n => FileLogWriter.TryParseArchiveFileName(n!, "server", out _, out _))
                 .OrderBy(n => n)
                 .ToArray();
 
-            Assert.Equal(new[] { "server-20261211.log", "server-20261212.log", "server-20261213.log" }, remainingServerLogs);
-            Assert.False(File.Exists(Path.Combine(tmp, "server-20261210.log")));
+            Assert.Equal(
+                new[] { "server-2026-12-11-1.log.gz", "server-2026-12-12-1.log.gz", "server-2026-12-13-1.log.gz" },
+                remainingArchives);
+            Assert.True(File.Exists(Path.Combine(tmp, "latest.log")));
+            Assert.False(File.Exists(Path.Combine(tmp, "server-2026-12-10-1.log.gz")));
+            Assert.False(File.Exists(legacyOldLog));
             Assert.True(File.Exists(otherLog));
             Assert.True(File.Exists(smapiLog));
             Assert.True(File.Exists(malformedLog));
@@ -206,6 +248,15 @@ public class FileLogWriterTests
             Assert.False(FileLogWriter.TryParseLogFileName("server-20261220.0.log", "server", out _, out _));
             Assert.False(FileLogWriter.TryParseLogFileName("server-20261220.01.log", "server", out _, out _));
             Assert.False(FileLogWriter.TryParseLogFileName("other-20261220.log", "server", out _, out _));
+
+            Assert.True(FileLogWriter.TryParseArchiveFileName("server-2026-12-20-1.log.gz", "server", out var d3, out var p3));
+            Assert.Equal(20261220, d3);
+            Assert.Equal(1, p3);
+            Assert.True(FileLogWriter.TryParseArchiveFileName("server-2026-12-20-12.log", "server", out var d4, out var p4));
+            Assert.Equal(20261220, d4);
+            Assert.Equal(12, p4);
+            Assert.False(FileLogWriter.TryParseArchiveFileName("server-2026-12-20-0.log.gz", "server", out _, out _));
+            Assert.False(FileLogWriter.TryParseArchiveFileName("server-2026-12-20-01.log.gz", "server", out _, out _));
         }
         finally
         {
@@ -240,6 +291,101 @@ public class FileLogWriterTests
     }
 
     [Fact]
+    public void ConsoleLogFormatter_ResolvesModesAndFormatsHighContrastLines()
+    {
+        Assert.Equal(
+            ConsoleLogFormatter.ResolvedColorMode.None,
+            ConsoleLogFormatter.ResolveEffectiveMode("auto", getEnv: k => k == "NO_COLOR" ? "1" : null, isRedirected: false));
+
+        Assert.Equal(
+            ConsoleLogFormatter.ResolvedColorMode.None,
+            ConsoleLogFormatter.ResolveEffectiveMode("auto", getEnv: _ => null, isRedirected: true));
+
+        Assert.Equal(
+            ConsoleLogFormatter.ResolvedColorMode.Light,
+            ConsoleLogFormatter.ResolveEffectiveMode("auto", getEnv: k => k == "COLORFGBG" ? "0;15" : null, isRedirected: false));
+
+        Assert.Equal(
+            ConsoleLogFormatter.ResolvedColorMode.Dark,
+            ConsoleLogFormatter.ResolveEffectiveMode("auto", getEnv: k => k == "COLORFGBG" ? "15;0" : null, isRedirected: false));
+
+        Assert.Equal(
+            ConsoleLogFormatter.ResolvedColorMode.Dark,
+            ConsoleLogFormatter.ResolveEffectiveMode("dark", getEnv: _ => null, isRedirected: true));
+
+        var plain = ConsoleLogFormatter.FormatLine("12:00:00", "INFO", "hello", ConsoleLogFormatter.ResolvedColorMode.None);
+        Assert.Equal("[12:00:00] [INFO] hello", plain);
+        Assert.DoesNotContain("\x1b[", plain, StringComparison.Ordinal);
+
+        var darkInfo = ConsoleLogFormatter.FormatLine("12:00:00", "INFO", "hello", ConsoleLogFormatter.ResolvedColorMode.Dark);
+        Assert.Contains("\x1b[1;92m[INFO]\x1b[0m", darkInfo, StringComparison.Ordinal);
+        Assert.DoesNotContain("\x1b[90m", darkInfo, StringComparison.Ordinal);
+        Assert.EndsWith("\x1b[0m", darkInfo, StringComparison.Ordinal);
+
+        var lightWarn256 = ConsoleLogFormatter.FormatLine("12:00:00", "WARN", "careful", ConsoleLogFormatter.ResolvedColorMode.Light, use256Color: true);
+        Assert.Contains("38;5;130m", lightWarn256, StringComparison.Ordinal);
+        Assert.EndsWith("\x1b[0m", lightWarn256, StringComparison.Ordinal);
+
+        var lightWarn16 = ConsoleLogFormatter.FormatLine("12:00:00", "WARN", "careful", ConsoleLogFormatter.ResolvedColorMode.Light, use256Color: false);
+        Assert.Contains("\x1b[1;33m[WARN]\x1b[0m", lightWarn16, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SmapiInstaller_EnsureConsoleColorScheme_MergesWithoutOverwritingUserFields()
+    {
+        var tmp = Path.Combine(Path.GetTempPath(), $"sd_smapi_color_{Guid.NewGuid():N}");
+        var internalDir = Path.Combine(tmp, "smapi-internal");
+        Directory.CreateDirectory(internalDir);
+        try
+        {
+            var userCfgPath = Path.Combine(internalDir, "config.user.json");
+            File.WriteAllText(userCfgPath, """
+                {
+                  "DeveloperMode": true
+                }
+                """);
+
+            bool changed = SmapiInstaller.EnsureConsoleColorScheme(
+                tmp,
+                "auto",
+                _ => { },
+                _ => { },
+                getEnv: _ => null,
+                isRedirected: false);
+            Assert.True(changed);
+
+            var root = JsonNode.Parse(File.ReadAllText(userCfgPath))!.AsObject();
+            Assert.True(root["DeveloperMode"]!.GetValue<bool>());
+            Assert.Equal("AutoDetect", root["ConsoleColors"]!["UseScheme"]!.GetValue<string>());
+            Assert.Equal("Gray", root["ConsoleColors"]!["Schemes"]!["DarkBackground"]!["Trace"]!.GetValue<string>());
+            Assert.Equal("Black", root["ConsoleColors"]!["Schemes"]!["LightBackground"]!["Info"]!.GetValue<string>());
+
+            // 再次调用内容未变应返回 false
+            bool changedAgain = SmapiInstaller.EnsureConsoleColorScheme(
+                tmp,
+                "auto",
+                _ => { },
+                _ => { },
+                getEnv: _ => null,
+                isRedirected: false);
+            Assert.False(changedAgain);
+
+            // 显式指定 light 应切换 UseScheme
+            bool changedLight = SmapiInstaller.EnsureConsoleColorScheme(tmp, "light", _ => { }, _ => { });
+            Assert.True(changedLight);
+            var rootLight = JsonNode.Parse(File.ReadAllText(userCfgPath))!.AsObject();
+            Assert.Equal("LightBackground", rootLight["ConsoleColors"]!["UseScheme"]!.GetValue<string>());
+        }
+        finally
+        {
+            if (Directory.Exists(tmp))
+            {
+                Directory.Delete(tmp, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void ServerConfig_Logging_DefaultsEnvCliSnapshotAndValidation()
     {
         var tmp = Path.Combine(Path.GetTempPath(), $"sd_log_cfg_{Guid.NewGuid():N}");
@@ -247,6 +393,8 @@ public class FileLogWriterTests
         var prevDir = Environment.GetEnvironmentVariable("LOG_DIR");
         var prevSize = Environment.GetEnvironmentVariable("LOG_MAX_SIZE_MB");
         var prevFiles = Environment.GetEnvironmentVariable("LOG_MAX_FILES");
+        var prevCompress = Environment.GetEnvironmentVariable("LOG_COMPRESS");
+        var prevColor = Environment.GetEnvironmentVariable("LOG_COLOR");
         try
         {
             // 1. 默认生成模板包含 logging 节点且默认目录为 <saveDir>/logs
@@ -255,9 +403,13 @@ public class FileLogWriterTests
             Assert.Contains("\"logging\"", json);
             Assert.Contains("\"maxFileSizeMb\": 20", json);
             Assert.Contains("\"maxFiles\": 30", json);
+            Assert.Contains("\"compress\": true", json);
+            Assert.Contains("\"colorMode\": \"auto\"", json);
 
             var defaultCfg = ServerConfig.LoadFromConfigAndArgs(Array.Empty<string>(), tmp);
             Assert.True(defaultCfg.Logging.Enabled);
+            Assert.True(defaultCfg.Logging.Compress);
+            Assert.Equal("auto", defaultCfg.Logging.ColorMode);
             Assert.Equal(Path.GetFullPath(Path.Combine(tmp, "saves", "logs")), defaultCfg.ResolveLogDirectory());
 
             // 2. JSON 相对路径锚定至配置文件所在目录
@@ -268,7 +420,9 @@ public class FileLogWriterTests
                     "enabled": true,
                     "dir": "./custom-logs",
                     "maxFileSizeMb": 5,
-                    "maxFiles": 7
+                    "maxFiles": 7,
+                    "compress": false,
+                    "colorMode": "light"
                   }
                 }
                 """);
@@ -277,29 +431,37 @@ public class FileLogWriterTests
             Assert.Equal(Path.GetFullPath(Path.Combine(tmp, "custom-logs")), fromJson.ResolveLogDirectory());
             Assert.Equal(5, fromJson.Logging.MaxFileSizeMb);
             Assert.Equal(7, fromJson.Logging.MaxFiles);
+            Assert.False(fromJson.Logging.Compress);
+            Assert.Equal("light", fromJson.Logging.ColorMode);
 
             // 3. 环境变量覆盖 JSON
             Environment.SetEnvironmentVariable("LOG_TO_FILE", "false");
             Environment.SetEnvironmentVariable("LOG_DIR", "./env-logs");
             Environment.SetEnvironmentVariable("LOG_MAX_SIZE_MB", "15");
             Environment.SetEnvironmentVariable("LOG_MAX_FILES", "12");
+            Environment.SetEnvironmentVariable("LOG_COMPRESS", "true");
+            Environment.SetEnvironmentVariable("LOG_COLOR", "dark");
             var fromEnv = ServerConfig.LoadFromConfigAndArgs(new[] { "-c", jsonPath }, tmp);
             Assert.False(fromEnv.Logging.Enabled);
             Assert.Equal(Path.GetFullPath(Path.Combine(tmp, "env-logs")), fromEnv.ResolveLogDirectory());
             Assert.Equal(15, fromEnv.Logging.MaxFileSizeMb);
             Assert.Equal(12, fromEnv.Logging.MaxFiles);
+            Assert.True(fromEnv.Logging.Compress);
+            Assert.Equal("dark", fromEnv.Logging.ColorMode);
 
             // 4. CLI 覆盖环境变量并验证快照序列化
             var fromCli = ServerConfig.LoadFromConfigAndArgs(
-                new[] { "-c", jsonPath, "--log-dir", Path.Combine(tmp, "cli-logs") },
+                new[] { "-c", jsonPath, "--log-dir", Path.Combine(tmp, "cli-logs"), "--log-color", "light" },
                 tmp);
             Assert.Equal(Path.GetFullPath(Path.Combine(tmp, "cli-logs")), fromCli.ResolveLogDirectory());
+            Assert.Equal("light", fromCli.Logging.ColorMode);
 
             Environment.SetEnvironmentVariable("LOG_TO_FILE", "true");
             var cliDisabled = ServerConfig.LoadFromConfigAndArgs(
-                new[] { "-c", jsonPath, "--no-log-file" },
+                new[] { "-c", jsonPath, "--no-log-file", "--no-log-color" },
                 tmp);
             Assert.False(cliDisabled.Logging.Enabled);
+            Assert.Equal("none", cliDisabled.Logging.ColorMode);
 
             var snapshotPath = Path.Combine(tmp, "snapshot.json");
             fromCli.WriteSnapshotToFile(snapshotPath);
@@ -307,6 +469,8 @@ public class FileLogWriterTests
             Assert.Contains("\"logging\"", snapshotText);
             Assert.Contains("\"maxFileSizeMb\": 15", snapshotText);
             Assert.Contains("\"maxFiles\": 12", snapshotText);
+            Assert.Contains("\"compress\": true", snapshotText);
+            Assert.Contains("\"colorMode\": \"light\"", snapshotText);
 
             // 5. 非法取值校验
             Environment.SetEnvironmentVariable("LOG_MAX_SIZE_MB", "2048");
@@ -321,6 +485,10 @@ public class FileLogWriterTests
             Environment.SetEnvironmentVariable("LOG_MAX_SIZE_MB", "10");
             Environment.SetEnvironmentVariable("LOG_MAX_FILES", "400");
             Assert.Throws<ArgumentException>(() => ServerConfig.LoadFromConfigAndArgs(new[] { "-c", jsonPath }, tmp));
+
+            Environment.SetEnvironmentVariable("LOG_MAX_FILES", "10");
+            Environment.SetEnvironmentVariable("LOG_COLOR", "rainbow");
+            Assert.Throws<ArgumentException>(() => ServerConfig.LoadFromConfigAndArgs(new[] { "-c", jsonPath }, tmp));
         }
         finally
         {
@@ -328,6 +496,8 @@ public class FileLogWriterTests
             Environment.SetEnvironmentVariable("LOG_DIR", prevDir);
             Environment.SetEnvironmentVariable("LOG_MAX_SIZE_MB", prevSize);
             Environment.SetEnvironmentVariable("LOG_MAX_FILES", prevFiles);
+            Environment.SetEnvironmentVariable("LOG_COMPRESS", prevCompress);
+            Environment.SetEnvironmentVariable("LOG_COLOR", prevColor);
             if (Directory.Exists(tmp))
             {
                 Directory.Delete(tmp, recursive: true);

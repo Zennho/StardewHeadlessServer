@@ -64,9 +64,9 @@ public static class Bootstrap
         {
             if (cfg.ConfigAutoCreated)
             {
-                Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 已自动生成默认配置文件: {cfg.ConfigPath}");
+                ConsoleLogFormatter.WriteLine("INFO", $"已自动生成默认配置文件: {cfg.ConfigPath}", cfg.Logging.ColorMode);
             }
-            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] 配置文件已就绪，请按需编辑后直接运行本程序启动。");
+            ConsoleLogFormatter.WriteLine("INFO", "配置文件已就绪，请按需编辑后直接运行本程序启动。", cfg.Logging.ColorMode);
             return 0;
         }
 
@@ -79,12 +79,13 @@ public static class Bootstrap
                     cfg.ResolveLogDirectory(),
                     "server",
                     cfg.Logging.MaxFileSizeMb,
-                    cfg.Logging.MaxFiles);
+                    cfg.Logging.MaxFiles,
+                    cfg.Logging.Compress);
                 AppDomain.CurrentDomain.ProcessExit += (_, _) => fileLogger.Dispose();
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] 初始化文件日志失败（将仅输出到终端）: {ex.Message}");
+                ConsoleLogFormatter.WriteLine("WARN", $"初始化文件日志失败（将仅输出到终端）: {ex.Message}", cfg.Logging.ColorMode, useErrorStream: true);
                 fileLogger = null;
             }
         }
@@ -92,19 +93,19 @@ public static class Bootstrap
         void LogInfo(string msg)
         {
             fileLogger?.Write("INFO", msg);
-            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}");
+            ConsoleLogFormatter.WriteLine("INFO", msg, cfg.Logging.ColorMode);
         }
 
         void LogWarn(string msg)
         {
             fileLogger?.Write("WARN", msg);
-            Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [WARN] {msg}");
+            ConsoleLogFormatter.WriteLine("WARN", msg, cfg.Logging.ColorMode);
         }
 
         void LogError(string msg)
         {
             fileLogger?.Write("ERROR", msg);
-            Console.Error.WriteLine($"[{DateTime.Now:HH:mm:ss}] [ERROR] {msg}");
+            ConsoleLogFormatter.WriteLine("ERROR", msg, cfg.Logging.ColorMode, useErrorStream: true);
         }
 
         CancellationTokenSource? updateCts = null;
@@ -117,7 +118,7 @@ public static class Bootstrap
             }
             if (fileLogger != null)
             {
-                LogInfo($"文件日志已启用: dir={fileLogger.LogDirectory}, prefix={fileLogger.FilePrefix}, maxFileSizeMb={cfg.Logging.MaxFileSizeMb}, maxFiles={cfg.Logging.MaxFiles}");
+                LogInfo($"文件日志已启用: dir={fileLogger.LogDirectory}, latest={fileLogger.LatestFileName}, maxFileSizeMb={cfg.Logging.MaxFileSizeMb}, maxFiles={cfg.Logging.MaxFiles}, compress={cfg.Logging.Compress}");
             }
             LogInfo($"StardewHeadlessServer v{currentVersion} 启动中...");
 

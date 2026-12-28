@@ -6,6 +6,7 @@ using System.Runtime.Loader;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using Mono.Cecil.Rocks;
+using StardewHeadlessServer.Core;
 
 namespace StardewHeadlessServer;
 
@@ -62,7 +63,7 @@ internal static class GameAssemblyPatcher
             }
             else
             {
-                Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [INFO] {msg}");
+                ConsoleLogFormatter.WriteLine("INFO", msg);
             }
             return _cachedPatchedAssembly;
         }

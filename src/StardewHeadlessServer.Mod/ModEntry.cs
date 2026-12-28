@@ -41,7 +41,8 @@ public sealed class ModEntry : StardewModdingAPI.Mod
                     cfg.ResolveLogDirectory(),
                     "smapi",
                     cfg.Logging.MaxFileSizeMb,
-                    cfg.Logging.MaxFiles);
+                    cfg.Logging.MaxFiles,
+                    cfg.Logging.Compress);
                 ServerRuntimeState.FileLogger = fileLogger;
                 ServerRuntimeState.CleanupOnExit = () => fileLogger.Dispose();
                 AppDomain.CurrentDomain.ProcessExit += (_, _) => fileLogger.Dispose();
@@ -79,7 +80,7 @@ public sealed class ModEntry : StardewModdingAPI.Mod
         helper.Events.GameLoop.DayStarted += OnDayStarted;
 
         ServerRuntimeState.LogInfo(
-            $"StardewHeadlessServer 桥接 Mod 已就绪 (SaveDir={Path.GetFullPath(cfg.SaveDir)}, LogDir={ServerRuntimeState.FileLogger?.LogDirectory ?? "disabled"}, SkipDraw={cfg.Mods.SkipDraw}, Port={cfg.Port})。");
+            $"StardewHeadlessServer 桥接 Mod 已就绪 (SaveDir={Path.GetFullPath(cfg.SaveDir)}, LogDir={ServerRuntimeState.FileLogger?.LogDirectory ?? "disabled"}, Latest={ServerRuntimeState.FileLogger?.LatestFileName ?? "disabled"}, SkipDraw={cfg.Mods.SkipDraw}, Port={cfg.Port})。");
     }
 
     private static ServerConfig LoadEffectiveConfig()

@@ -221,13 +221,14 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 - SMAPI 模式下 `maxPlayers` 与 `startingCabins` 校验自动放宽至 `64`。
 - **Mod 选型建议**：内容/机制类 Mod（如 Content Patcher、SpaceCore、SVE）需双端版本一致；纯客户端 UI/视觉 Mod（如 UI Info Suite 2、Lookup Anything）请勿放入服务端 `mods/`。大型整合包建议预留 2~4 GB 内存。
 
-### 滚动文件日志持久化
+### 滚动文件日志持久化与终端高对比度配色
 
-默认将运行日志写入 `<saveDir>/logs/`（UTF-8 无 BOM + `AutoFlush`）：
-- 原版模式及 SMAPI 父进程编排器写入 `server-yyyyMMdd.log`；
-- SMAPI 子进程桥接 Mod 写入 `smapi-yyyyMMdd.log`（前缀隔离，避免跨进程写入竞争）；
-- 自动按天滚动、超体积分卷（`.1.log`、`.2.log`...）、同日重启续写与按份数清理旧日志；
-- 可通过 `logging.enabled: false`、`LOG_TO_FILE=false` 或 `--no-log-file` 关闭。
+默认将运行日志写入 `<saveDir>/logs/`（UTF-8 无 BOM + `AutoFlush`，类似 Minecraft 的 `latest.log` + 自动归档）：
+- 原版模式及 SMAPI 父进程编排器实时写入 `latest.log`；
+- SMAPI 子进程桥接 Mod 实时写入 `smapi-latest.log`（前缀隔离，避免跨进程写入竞争）；
+- 跨天、超体积或重启检测到旧日期日志时，自动归档并 GZip 压缩为 `server-yyyy-MM-dd-N.log.gz` / `smapi-yyyy-MM-dd-N.log.gz`（设为 `compress: false` 可保存为明文 `.log`），并按份数自动清理旧归档（兼容旧版 `yyyyMMdd` 日志）；
+- 内置终端高对比度按级别着色（`auto` / `dark` / `light` / `none`），同时非破坏性地将优化配色同步至 `smapi-internal/config.user.json`（保留你的其它自定义项）；
+- 可通过 `logging.enabled: false`、`LOG_TO_FILE=false` 或 `--no-log-file` 关闭文件日志，或通过 `logging.colorMode` / `LOG_COLOR` / `--log-color` / `--no-log-color` 调整着色模式。
 
 ### 启动自动检查更新
 
@@ -289,7 +290,9 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
     "enabled": true,
     "dir": "",
     "maxFileSizeMb": 20,
-    "maxFiles": 30
+    "maxFiles": 30,
+    "compress": true,
+    "colorMode": "auto"
   },
   "updateCheck": {
     "enabled": true,
@@ -349,7 +352,9 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 | `logging.enabled` | `true` | 是否启用持久化滚动文件日志 |
 | `logging.dir` | `""`（`<saveDir>/logs`） | 日志文件目录（相对路径基于配置文件目录解析） |
 | `logging.maxFileSizeMb` | `20` | 单个日志文件最大 MB（`0..1024`，`0` 仅按天滚动） |
-| `logging.maxFiles` | `30` | 保留的历史日志文件上限（`0..365`，`0` 不自动清理） |
+| `logging.maxFiles` | `30` | 保留的历史归档日志文件上限（`0..365`，`0` 不自动清理） |
+| `logging.compress` | `true` | 是否将历史归档日志压缩为 `.log.gz` |
+| `logging.colorMode` | `"auto"` | 终端日志着色模式（`auto` / `dark` / `light` / `none`，并同步至 SMAPI 配色） |
 | `updateCheck.enabled` | `true` | 启动时是否后台非阻塞检查更新 |
 | `updateCheck.repository` | `"Zennho/StardewHeadlessServer"` | GitHub 仓库（`owner/repo`） |
 | `updateCheck.timeoutSeconds` | `5` | 检查更新 HTTP 超时秒数（`1..60`） |
@@ -368,7 +373,7 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 | Steam 凭证与验证 | `STEAM_USERNAME` / `STEAM_PASSWORD` / `STEAM_GUARD_CODE` / `STEAM_QR` / `STEAM_NO_MOBILE` | 登录账户名、仅内存读取的密码（支持特殊字符）、扫码与 5 位令牌动态码开关 |
 | 下载加速 | `GITHUB_MIRROR` | GitHub 加速镜像前缀（如 `https://gh-proxy.org/`，设为 `off` 禁用内置备用镜像回退） |
 | SMAPI / Mod | `MODS_ENABLED` / `MODS_DIR` / `SMAPI_AUTO_INSTALL` / `SMAPI_VERSION` / `SMAPI_ZIP_PATH` / `SMAPI_DOWNLOAD_URL` / `MODS_SKIP_DRAW` | SMAPI 模式与安装选项 |
-| 日志持久化 | `LOG_TO_FILE` / `LOG_DIR` / `LOG_MAX_SIZE_MB` / `LOG_MAX_FILES` | 文件日志开关、目录、单文件上限与保留份数 |
+| 日志持久化 | `LOG_TO_FILE` / `LOG_DIR` / `LOG_MAX_SIZE_MB` / `LOG_MAX_FILES` / `LOG_COMPRESS` / `LOG_COLOR` | 文件日志开关、目录、单文件上限、保留份数、归档压缩与终端着色模式 |
 | 更新检查 | `UPDATE_CHECK_ENABLED` / `UPDATE_CHECK_REPO` / `UPDATE_CHECK_TIMEOUT_SECONDS` / `UPDATE_CHECK_PRERELEASE` | 后台检查开关、仓库、超时与预发布 |
 
 执行 `./stardew-headless --help` 查看完整 CLI 覆盖参数（如 `--port`、`--mods`、`--log-dir`、`--no-log-file`、`--check-update`、`--no-update-check`、`--version` 等）。

@@ -173,6 +173,8 @@ public sealed class ServerConfig
         public string? Dir { get; set; } = "";
         public int? MaxFileSizeMb { get; set; } = 20;
         public int? MaxFiles { get; set; } = 30;
+        public bool? Compress { get; set; } = true;
+        public string? ColorMode { get; set; } = "auto";
     }
 
     private sealed class ModsSectionDto
@@ -565,6 +567,11 @@ public sealed class ServerConfig
         {
             throw new ArgumentException($"配置项 logging.maxFiles 必须为 0..=365 的整数（当前: {Logging.MaxFiles}）。");
         }
+        if (!ConsoleLogFormatter.IsValidColorMode(Logging.ColorMode))
+        {
+            throw new ArgumentException($"配置项 logging.colorMode 无效: '{Logging.ColorMode}'（仅支持 auto / dark / light / none）。");
+        }
+        Logging.ColorMode = ConsoleLogFormatter.NormalizeColorMode(Logging.ColorMode);
         if (UpdateCheck.TimeoutSeconds is < 1 or > 60)
         {
             throw new ArgumentException($"配置项 updateCheck.timeoutSeconds 必须为 1..=60 的整数（当前: {UpdateCheck.TimeoutSeconds}）。");
@@ -648,7 +655,9 @@ public sealed class ServerConfig
                 Enabled = Logging.Enabled,
                 Dir = Logging.Dir,
                 MaxFileSizeMb = Logging.MaxFileSizeMb,
-                MaxFiles = Logging.MaxFiles
+                MaxFiles = Logging.MaxFiles,
+                Compress = Logging.Compress,
+                ColorMode = Logging.ColorMode
             },
             UpdateCheck = new UpdateCheckSectionDto
             {
@@ -785,6 +794,16 @@ public sealed class ServerConfig
         if (!string.IsNullOrWhiteSpace(logMaxFiles))
         {
             cfg.Logging.MaxFiles = ParseNonNegativeIntEnv("LOG_MAX_FILES", logMaxFiles);
+        }
+        var logCompress = Environment.GetEnvironmentVariable("LOG_COMPRESS");
+        if (!string.IsNullOrWhiteSpace(logCompress))
+        {
+            cfg.Logging.Compress = ParseBoolEnv("LOG_COMPRESS", logCompress);
+        }
+        var logColor = Environment.GetEnvironmentVariable("LOG_COLOR");
+        if (!string.IsNullOrWhiteSpace(logColor))
+        {
+            cfg.Logging.ColorMode = logColor.Trim();
         }
 
         // 启动自动检查更新环境变量覆盖
@@ -958,6 +977,8 @@ public sealed class ServerConfig
             if (dto.Logging.Dir != null) cfg.Logging.Dir = dto.Logging.Dir.Trim();
             if (dto.Logging.MaxFileSizeMb.HasValue) cfg.Logging.MaxFileSizeMb = dto.Logging.MaxFileSizeMb.Value;
             if (dto.Logging.MaxFiles.HasValue) cfg.Logging.MaxFiles = dto.Logging.MaxFiles.Value;
+            if (dto.Logging.Compress.HasValue) cfg.Logging.Compress = dto.Logging.Compress.Value;
+            if (dto.Logging.ColorMode != null) cfg.Logging.ColorMode = dto.Logging.ColorMode.Trim();
         }
 
         if (dto.UpdateCheck != null)
@@ -992,7 +1013,8 @@ public sealed class ServerConfig
             or "--smapi-version"
             or "--smapi-zip"
             or "--mod-farm"
-            or "--log-dir" => true,
+            or "--log-dir"
+            or "--log-color" => true,
         _ => false
     };
 
@@ -1155,6 +1177,12 @@ public sealed class ServerConfig
                     break;
                 case "--no-log-file":
                     cfg.Logging.Enabled = false;
+                    break;
+                case "--log-color":
+                    cfg.Logging.ColorMode = RequireValue(args, ref i, arg).Trim();
+                    break;
+                case "--no-log-color":
+                    cfg.Logging.ColorMode = "none";
                     break;
                 case "--check-update":
                     cfg.CheckUpdateOnly = true;
@@ -1340,6 +1368,8 @@ public sealed class ServerConfig
           --max-players <2..16|64> 覆盖最大玩家数（SMAPI 模式可放宽至 64）
           --log-dir <dir>        覆盖日志文件目录（默认 <saveDir>/logs）
           --no-log-file          禁用日志文件持久化，仅输出到终端
+          --log-color <mode>     设置终端日志着色模式（auto / dark / light / none）
+          --no-log-color         禁用终端日志着色（等价于 --log-color none）
           --no-update-check      启动时不检查服务端更新
           --verbose              输出详细调试日志
 
@@ -1351,7 +1381,9 @@ public sealed class ServerConfig
           LOG_TO_FILE=true|false          启用或关闭日志文件持久化（默认 true）
           LOG_DIR                         日志文件目录（默认 <saveDir>/logs）
           LOG_MAX_SIZE_MB                 单个日志文件最大 MB（默认 20，0 仅按天滚动）
-          LOG_MAX_FILES                   保留历史日志文件上限（默认 30，0 不自动清理）
+          LOG_MAX_FILES                   保留历史归档日志文件上限（默认 30，0 不自动清理）
+          LOG_COMPRESS=true|false         是否将历史归档日志压缩为 .log.gz（默认 true）
+          LOG_COLOR=auto|dark|light|none  终端日志着色模式（默认 auto，同时同步至 SMAPI）
           MODS_ENABLED=true|false         启用或关闭 SMAPI 托管模式
           MODS_DIR                        第三方 Mod 目录（默认 ./mods）
           SMAPI_AUTO_INSTALL=true|false   缺失 SMAPI 时是否自动下载安装

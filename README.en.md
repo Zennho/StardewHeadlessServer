@@ -221,13 +221,14 @@ Vanilla mode is enabled by default (`mods.enabled: false`). Enable `mods.enabled
 - Relaxes `maxPlayers` and `startingCabins` validation up to `64` in SMAPI mode.
 - **Mod Guidance**: Content/gameplay mods (Content Patcher, SpaceCore, SVE) must match between server and clients. Avoid placing client-only UI/visual mods (UI Info Suite 2, Lookup Anything, etc.) in the server's `mods/` folder. Allocate 2–4 GB RAM for large modpacks.
 
-### Persistent Rolling File Logging
+### Persistent Rolling File Logging & High-Contrast Console Colors
 
-Logs are written to `<saveDir>/logs/` by default (UTF-8 no BOM, `AutoFlush`):
-- `server-yyyyMMdd.log` for vanilla mode and the SMAPI parent supervisor;
-- `smapi-yyyyMMdd.log` for the SMAPI child bridge mod (separate prefix prevents cross-process offset contention);
-- Daily rotation, size-based rolling (`.1.log`, `.2.log`, ...), same-day restart resume, and automatic pruning;
-- Disable with `logging.enabled: false`, `LOG_TO_FILE=false`, or `--no-log-file`.
+Logs are written to `<saveDir>/logs/` by default (UTF-8 no BOM, `AutoFlush`, Minecraft-style `latest.log` + daily archive):
+- `latest.log` for vanilla mode and the SMAPI parent supervisor;
+- `smapi-latest.log` for the SMAPI child bridge mod (separate prefix prevents cross-process contention);
+- On midnight rollover, size limit, or startup with a previous day's log, archives and GZip-compresses into `server-yyyy-MM-dd-N.log.gz` / `smapi-yyyy-MM-dd-N.log.gz` (set `compress: false` for plain `.log`), and prunes old archives automatically (including legacy `yyyyMMdd` logs);
+- High-contrast ANSI console coloring by log level (`auto` / `dark` / `light` / `none`), automatically synced non-destructively into `smapi-internal/config.user.json`;
+- Disable file logging with `logging.enabled: false`, `LOG_TO_FILE=false`, or `--no-log-file`, and customize colors via `logging.colorMode`, `LOG_COLOR`, `--log-color`, or `--no-log-color`.
 
 ### Automatic Startup Update Check
 
@@ -289,7 +290,9 @@ See [`server.example.json`](server.example.json) for the reference template (JSO
     "enabled": true,
     "dir": "",
     "maxFileSizeMb": 20,
-    "maxFiles": 30
+    "maxFiles": 30,
+    "compress": true,
+    "colorMode": "auto"
   },
   "updateCheck": {
     "enabled": true,
@@ -349,7 +352,9 @@ See [`server.example.json`](server.example.json) for the reference template (JSO
 | `logging.enabled` | `true` | Enable persistent rolling file logging |
 | `logging.dir` | `""` (`<saveDir>/logs`) | Log output directory |
 | `logging.maxFileSizeMb` | `20` | Max size per log file in MB (`0..1024`, `0` = daily only) |
-| `logging.maxFiles` | `30` | Max retained log files (`0..365`, `0` = unlimited) |
+| `logging.maxFiles` | `30` | Max retained archived log files (`0..365`, `0` = unlimited) |
+| `logging.compress` | `true` | GZip-compress archived logs into `.log.gz` |
+| `logging.colorMode` | `"auto"` | Terminal color mode (`auto` / `dark` / `light` / `none`; synced to SMAPI) |
 | `updateCheck.enabled` | `true` | Enable background update check on startup |
 | `updateCheck.repository` | `"Zennho/StardewHeadlessServer"` | GitHub repository (`owner/repo`) |
 | `updateCheck.timeoutSeconds` | `5` | HTTP timeout in seconds (`1..60`) |
@@ -368,7 +373,7 @@ See [`server.example.json`](server.example.json) for the reference template (JSO
 | Steam Credentials | `STEAM_USERNAME`, `STEAM_PASSWORD`, `STEAM_GUARD_CODE`, `STEAM_QR`, `STEAM_NO_MOBILE` | Account name, in-memory special-char-safe password, QR & 2FA code options |
 | Download Mirror | `GITHUB_MIRROR` | GitHub mirror prefix (e.g. `https://gh-proxy.org/`; set `off` to disable built-in fallback mirror) |
 | SMAPI / Mods | `MODS_ENABLED`, `MODS_DIR`, `SMAPI_AUTO_INSTALL`, `SMAPI_VERSION`, `SMAPI_ZIP_PATH`, `SMAPI_DOWNLOAD_URL`, `MODS_SKIP_DRAW` | SMAPI mode and installer settings |
-| File Logging | `LOG_TO_FILE`, `LOG_DIR`, `LOG_MAX_SIZE_MB`, `LOG_MAX_FILES` | Rolling log toggle, path, size & retention |
+| File Logging | `LOG_TO_FILE`, `LOG_DIR`, `LOG_MAX_SIZE_MB`, `LOG_MAX_FILES`, `LOG_COMPRESS`, `LOG_COLOR` | Rolling log toggle, path, size, retention, gzip compression & terminal colors |
 | Update Check | `UPDATE_CHECK_ENABLED`, `UPDATE_CHECK_REPO`, `UPDATE_CHECK_TIMEOUT_SECONDS`, `UPDATE_CHECK_PRERELEASE` | Update checker toggle, repo, timeout & prerelease |
 
 Run `./stardew-headless --help` for the complete list of CLI override flags (`--port`, `--mods`, `--log-dir`, `--no-log-file`, `--check-update`, `--no-update-check`, `--version`, etc.).

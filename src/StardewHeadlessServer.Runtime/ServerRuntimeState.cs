@@ -157,7 +157,7 @@ public static class ServerRuntimeState
             external(level, message);
             return;
         }
-        Console.WriteLine($"[{DateTime.Now:HH:mm:ss}] [{level}] {message}");
+        ConsoleLogFormatter.WriteLine(level, message, Config.Logging.ColorMode);
     }
 
     public static void LogInfo(string message) => Log("INFO", message);

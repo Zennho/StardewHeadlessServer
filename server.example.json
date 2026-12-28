@@ -54,7 +54,9 @@
     "enabled": true,
     "dir": "",
     "maxFileSizeMb": 20,
-    "maxFiles": 30
+    "maxFiles": 30,
+    "compress": true,
+    "colorMode": "auto"
   },
   "updateCheck": {
     "enabled": true,

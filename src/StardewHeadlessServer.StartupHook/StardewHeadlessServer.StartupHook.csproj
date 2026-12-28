@@ -13,5 +13,6 @@
 
   <ItemGroup>
     <Compile Include="..\StardewHeadlessServer.Core\HeadlessNullGl.cs" Link="HeadlessNullGl.cs" />
+    <Compile Include="..\StardewHeadlessServer.Core\ConsoleLogFormatter.cs" Link="ConsoleLogFormatter.cs" />
   </ItemGroup>
 </Project>
