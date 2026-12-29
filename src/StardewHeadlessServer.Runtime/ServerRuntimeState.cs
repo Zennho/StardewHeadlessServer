@@ -28,7 +28,7 @@ public static class ServerRuntimeState
     /// <summary>外部日志输出转发回调（SMAPI 模式下转发至 IMonitor.Log）。</summary>
     public static Action<string, string>? ExternalLogger { get; set; }
 
-    /// <summary>滚动文件日志写入器（原版模式写入 server-*.log，SMAPI 子进程写入 smapi-*.log）。</summary>
+    /// <summary>滚动文件日志写入器（原版与 SMAPI 模式统一写入 latest.log，按天/体积归档为 yyyy-MM-dd-N.log.gz）。</summary>
     public static FileLogWriter? FileLogger { get; set; }
 
     /// <summary>最近一次后台更新检查的结果（供管理员 !status 查看）。</summary>

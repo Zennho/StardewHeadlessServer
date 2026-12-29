@@ -39,7 +39,7 @@ public sealed class ModEntry : StardewModdingAPI.Mod
             {
                 var fileLogger = new FileLogWriter(
                     cfg.ResolveLogDirectory(),
-                    "smapi",
+                    filePrefix: string.Empty,
                     cfg.Logging.MaxFileSizeMb,
                     cfg.Logging.MaxFiles,
                     cfg.Logging.Compress);
@@ -49,7 +49,7 @@ public sealed class ModEntry : StardewModdingAPI.Mod
             }
             catch (Exception ex)
             {
-                Monitor.Log($"初始化 SMAPI 文件日志失败（将仅输出到 SMAPI 日志）: {ex.Message}", LogLevel.Warn);
+                Monitor.Log($"初始化文件日志失败（将仅输出到 SMAPI 日志）: {ex.Message}", LogLevel.Warn);
             }
         }
         ServerRuntimeState.ExternalLogger = (level, message) => Monitor.Log(message, MapLogLevel(level));
@@ -106,7 +106,8 @@ public sealed class ModEntry : StardewModdingAPI.Mod
 
     private static LogLevel MapLogLevel(string level) => level.ToUpperInvariant() switch
     {
-        "DEBUG" or "TRACE" => LogLevel.Trace,
+        "TRACE" => LogLevel.Trace,
+        "DEBUG" => LogLevel.Debug,
         "WARN" => LogLevel.Warn,
         "ERROR" => LogLevel.Error,
         "ALERT" => LogLevel.Alert,

@@ -55,7 +55,7 @@ A public free trial server is live for anyone who wants to try headless dedicate
 - 🔄 **Same-Machine Isolation**: Injects `NullSDKHelper` so the server never collides with a running Steam client — launch both locally and connect directly to `127.0.0.1`.
 - 🛡️ **Production-Ready Operations**:
   - **Isolated Saves & Rotating ZIP Backups**: Saves live in `<saveDir>/Saves` with automatic daily ZIP backups and retention pruning in `<saveDir>/backups`;
-  - **Rolling File Logging**: Persistent UTF-8 (no BOM) + `AutoFlush` logs in `<saveDir>/logs/` with daily and size-based rotation, restart resume, and retention pruning (`server-*.log` for vanilla/supervisor, `smapi-*.log` for SMAPI child process);
+  - **Rolling File Logging**: Persistent UTF-8 (no BOM) logs in `<saveDir>/logs/latest.log` with cross-process locking, daily/size-based GZip archiving (`yyyy-MM-dd-N.log.gz`), restart resume, and retention pruning — unified into a single daily log file across both vanilla and SMAPI modes;
   - **Non-Blocking Startup Update Check**: Checks GitHub Releases asynchronously on startup (REST API primary + `/releases/latest` HTTP 302 rate-limit fallback + SemVer 2.0.0). Prints updates to console, log file, and admin `!status` without ever blocking or aborting startup;
   - **Access Control & Anti-Softlock Guards**: Persistent admins (`admins.json`), whitelist (`whitelist.json`), kick/ban/unban, painless `!sleep` overnight advance, `!buildcabin` / `!upgradehouse`, and automatic handling of `NamingMenu`, `QuestionEvent`, and stuck host events;
   - **Per-Client Localized Chat Replies**: Tracks each player's `LanguageCode` from chat messages so Chinese clients receive Chinese with the proper bitmap font (no `※` missing-glyph boxes) and other clients receive English, formatted as compact multi-line blocks with localized location names.
@@ -80,7 +80,7 @@ A public free trial server is live for anyone who wants to try headless dedicate
 ```mermaid
 flowchart LR
     CLI["Single Binary stardew-headless"] --> CFG["Config Merge (JSON < Env < CLI)"]
-    CFG --> LOG["Rolling File Log (server-*.log)"]
+    CFG --> LOG["Unified Rolling Log (latest.log / yyyy-MM-dd-N.log.gz)"]
     CFG --> UPD["Background Update Check (API + 302 Fallback)"]
     CFG --> PREP["SteamCMD / SMAPI Auto-Setup"]
     PREP -->|"mods.enabled = false"| VANILLA["Vanilla Mode (Mono.Cecil In-Memory IL Weaving)"]
@@ -89,7 +89,7 @@ flowchart LR
     SMAPI --> GL2["StartupHook + HeadlessNullGL + Harmony"]
     GL --> NET["Vanilla Lidgren UDP Server (Default Port 24642)"]
     GL2 --> NET
-    SMAPI --> SLOG["Child Process Log (smapi-*.log)"]
+    SMAPI --> LOG
 ```
 
 ---
@@ -223,11 +223,10 @@ Vanilla mode is enabled by default (`mods.enabled: false`). Enable `mods.enabled
 
 ### Persistent Rolling File Logging & High-Contrast Console Colors
 
-Logs are written to `<saveDir>/logs/` by default (UTF-8 no BOM, `AutoFlush`, Minecraft-style `latest.log` + daily archive):
-- `latest.log` for vanilla mode and the SMAPI parent supervisor;
-- `smapi-latest.log` for the SMAPI child bridge mod (separate prefix prevents cross-process contention);
-- On midnight rollover, size limit, or startup with a previous day's log, archives and GZip-compresses into `server-yyyy-MM-dd-N.log.gz` / `smapi-yyyy-MM-dd-N.log.gz` (set `compress: false` for plain `.log`), and prunes old archives automatically (including legacy `yyyyMMdd` logs);
-- High-contrast ANSI console coloring by log level (`auto` / `dark` / `light` / `none`), automatically synced non-destructively into `smapi-internal/config.user.json`;
+Logs are unified into `<saveDir>/logs/` by default (UTF-8 no BOM, cross-process file lock, Minecraft-style `latest.log` + daily archive):
+- Both vanilla mode and SMAPI mode (parent supervisor + SMAPI child bridge mod) write into the same `latest.log` (no longer split into separate `server` and `smapi` files);
+- On midnight rollover, size limit, or startup with a previous day's log, archives and GZip-compresses into `yyyy-MM-dd-N.log.gz` (set `compress: false` for plain `.log`), and prunes old archives automatically (including legacy `server-*` / `smapi-*` archives);
+- High-contrast ANSI console coloring by log level (`auto` / `dark` / `light` / `none`), automatically synced non-destructively to `ConsoleColorScheme` / `ConsoleColorSchemes` in `smapi-internal/config.user.json`;
 - Disable file logging with `logging.enabled: false`, `LOG_TO_FILE=false`, or `--no-log-file`, and customize colors via `logging.colorMode`, `LOG_COLOR`, `--log-color`, or `--no-log-color`.
 
 ### Automatic Startup Update Check

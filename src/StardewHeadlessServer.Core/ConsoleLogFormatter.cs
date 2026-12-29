@@ -61,7 +61,8 @@ public static class ConsoleLogFormatter
         string? configuredMode,
         bool isErrorStream = false,
         Func<string, string?>? getEnv = null,
-        bool? isRedirected = null)
+        bool? isRedirected = null,
+        ConsoleColor? backgroundColor = null)
     {
         var env = getEnv ?? Environment.GetEnvironmentVariable;
         var normalized = NormalizeColorMode(configuredMode);
@@ -98,6 +99,17 @@ public static class ConsoleLogFormatter
 
         // 识别常见终端公开的背景色提示（COLORFGBG 格式通常为 "fg;bg" 或 "fg;x;bg"）
         if (IsLightBackgroundFromColorFgBg(env("COLORFGBG")))
+        {
+            return ResolvedColorMode.Light;
+        }
+
+        // Windows 非重定向控制台下尝试读取实际控制台背景色（Linux/macOS 返回 -1 跳过）
+        var effectiveBg = backgroundColor;
+        if (effectiveBg == null && getEnv == null && isRedirected == null && OperatingSystem.IsWindows() && !redirected)
+        {
+            effectiveBg = TryGetConsoleBackgroundColor();
+        }
+        if (effectiveBg is ConsoleColor.White or ConsoleColor.Gray)
         {
             return ResolvedColorMode.Light;
         }
@@ -258,6 +270,19 @@ public static class ConsoleLogFormatter
         finally
         {
             Console.ForegroundColor = original;
+        }
+    }
+
+    private static ConsoleColor? TryGetConsoleBackgroundColor()
+    {
+        try
+        {
+            var bg = Console.BackgroundColor;
+            return Enum.IsDefined(typeof(ConsoleColor), bg) ? bg : null;
+        }
+        catch
+        {
+            return null;
         }
     }
 

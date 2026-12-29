@@ -476,7 +476,8 @@ public static class SmapiInstaller
 
     /// <summary>
     /// 将高对比度控制台配色非破坏性地同步写入 smapi-internal/config.user.json（保留用户其它自定义项）。
-    /// 解决 SMAPI 默认 DarkGray/Gray 在深/浅背景终端下过暗或过浅、难以辨识的问题。
+    /// 使用 SMAPI 4.x 原生 ConsoleColorScheme / ConsoleColorSchemes 字段，避免 AutoDetect 在 Linux/macOS 下
+    /// 误判为 LightBackground 或使用低对比度 DarkGray 导致终端文字过浅、难以辨识的问题。
     /// </summary>
     public static bool EnsureConsoleColorScheme(
         string gameDir,
@@ -484,7 +485,8 @@ public static class SmapiInstaller
         Action<string> logInfo,
         Action<string> logWarn,
         Func<string, string?>? getEnv = null,
-        bool? isRedirected = null)
+        bool? isRedirected = null,
+        ConsoleColor? backgroundColor = null)
     {
         if (string.IsNullOrWhiteSpace(gameDir))
         {
@@ -514,19 +516,20 @@ public static class SmapiInstaller
         }
         else
         {
-            var resolved = ConsoleLogFormatter.ResolveEffectiveMode("auto", isErrorStream: false, getEnv: env, isRedirected: isRedirected);
-            if (resolved == ConsoleLogFormatter.ResolvedColorMode.None)
+            // SMAPI 的 AutoDetect 在 Linux（BackgroundColor=-1）与 macOS 上均会落入 LightBackground（Black/DarkGray），
+            // 因此显式同步已解析的具体配色方案，保证与本程序终端着色一致且高对比可读。
+            var resolved = ConsoleLogFormatter.ResolveEffectiveMode(
+                "auto",
+                isErrorStream: false,
+                getEnv: env,
+                isRedirected: isRedirected,
+                backgroundColor: backgroundColor);
+            useScheme = resolved switch
             {
-                useScheme = "None";
-            }
-            else if (resolved == ConsoleLogFormatter.ResolvedColorMode.Light)
-            {
-                useScheme = "LightBackground";
-            }
-            else
-            {
-                useScheme = "AutoDetect";
-            }
+                ConsoleLogFormatter.ResolvedColorMode.None => "None",
+                ConsoleLogFormatter.ResolvedColorMode.Light => "LightBackground",
+                _ => "DarkBackground"
+            };
         }
 
         var userConfigPath = Path.Combine(internalDir, "config.user.json");
@@ -550,10 +553,11 @@ public static class SmapiInstaller
                 root = new JsonObject();
             }
 
-            var consoleColors = root["ConsoleColors"] as JsonObject ?? new JsonObject();
-            var schemes = consoleColors["Schemes"] as JsonObject ?? new JsonObject();
+            // 清理旧版本误写的无效 ConsoleColors 节点，改写为 SMAPI 真正识别的 ConsoleColorScheme / ConsoleColorSchemes
+            root.Remove("ConsoleColors");
+            root["ConsoleColorScheme"] = useScheme;
 
-            consoleColors["UseScheme"] = useScheme;
+            var schemes = root["ConsoleColorSchemes"] as JsonObject ?? new JsonObject();
             schemes["DarkBackground"] = new JsonObject
             {
                 ["Trace"] = "Gray",
@@ -566,7 +570,7 @@ public static class SmapiInstaller
             };
             schemes["LightBackground"] = new JsonObject
             {
-                ["Trace"] = "DarkGray",
+                ["Trace"] = "DarkCyan",
                 ["Debug"] = "DarkBlue",
                 ["Info"] = "Black",
                 ["Warn"] = "DarkYellow",
@@ -574,8 +578,7 @@ public static class SmapiInstaller
                 ["Alert"] = "DarkMagenta",
                 ["Success"] = "DarkGreen"
             };
-            consoleColors["Schemes"] = schemes;
-            root["ConsoleColors"] = consoleColors;
+            root["ConsoleColorSchemes"] = schemes;
 
             var serialized = root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) + Environment.NewLine;
             if (existingRaw != null && string.Equals(existingRaw, serialized, StringComparison.Ordinal))
@@ -586,7 +589,7 @@ public static class SmapiInstaller
             var tmp = userConfigPath + ".tmp";
             File.WriteAllText(tmp, serialized);
             File.Move(tmp, userConfigPath, overwrite: true);
-            logInfo($"[SMAPI] 已同步高对比度控制台配色方案: UseScheme={useScheme} ({userConfigPath})");
+            logInfo($"[SMAPI] 已同步高对比度控制台配色方案: ConsoleColorScheme={useScheme} ({userConfigPath})");
             return true;
         }
         catch (Exception ex)

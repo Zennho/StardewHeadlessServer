@@ -77,7 +77,7 @@ public static class Bootstrap
             {
                 fileLogger = new FileLogWriter(
                     cfg.ResolveLogDirectory(),
-                    "server",
+                    filePrefix: string.Empty,
                     cfg.Logging.MaxFileSizeMb,
                     cfg.Logging.MaxFiles,
                     cfg.Logging.Compress);

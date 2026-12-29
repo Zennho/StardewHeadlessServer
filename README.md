@@ -55,7 +55,7 @@
 - 🔄 **同机双开隔离**：注入 `NullSDKHelper`，与本机 Steam 客户端完全隔离，可直接双开连入 `127.0.0.1` 联调或游玩。
 - 🛡️ **生产级运维治理**：
   - **独立存档与自动备份**：隔离存储至 `<saveDir>/Saves`，支持每日自动 ZIP 压缩备份与轮转清理（`<saveDir>/backups`）；
-  - **跨平台滚动文件日志**：默认写入 `<saveDir>/logs/`（UTF-8 无 BOM + `AutoFlush`），支持按天 + 按体积分卷、同日重启续写与按份数自动清理，原版/父进程 `server-*.log` 与 SMAPI 子进程 `smapi-*.log` 前缀隔离；
+  - **跨平台滚动文件日志**：默认统一写入 `<saveDir>/logs/latest.log`（UTF-8 无 BOM + 跨进程安全锁），支持按天 + 按体积分卷归档为 `yyyy-MM-dd-N.log.gz`、同日重启续写与按份数自动清理（原版与 SMAPI 模式合并保存于同一每日日志文件）；
   - **启动后台自动检查更新**：默认后台非阻塞检查 GitHub Releases（REST API 主通道 + `/releases/latest` HTTP 302 抗限流兜底 + SemVer 2.0.0），发现新版本时在终端、日志文件及管理员 `!status` 中提示，绝不阻塞或中断开服；
   - **权限与防卡死**：持久化管理员（`admins.json`）、白名单（`whitelist.json`）、封禁/解封、`!sleep` 无痛全员过夜、`!buildcabin` / `!upgradehouse`，以及 `NamingMenu`、`QuestionEvent`、卡死事件自动兜底；
   - **多语言自适应聊天回复**：自动跟随每个玩家客户端的 `LanguageCode` 下发中文/英文文案与匹配字体（彻底修复中文被英文点阵字体渲染成 `※` 方框的问题），统一「标题 + `- ` 条目」区块排版并显示本地化地点名。
@@ -80,7 +80,7 @@
 ```mermaid
 flowchart LR
     CLI["单文件入口 stardew-headless"] --> CFG["配置合并 (JSON < Env < CLI)"]
-    CFG --> LOG["滚动文件日志 (server-*.log)"]
+    CFG --> LOG["统一滚动日志 (latest.log / yyyy-MM-dd-N.log.gz)"]
     CFG --> UPD["后台更新检查 (API + 302 兜底)"]
     CFG --> PREP["SteamCMD / SMAPI 自动准备"]
     PREP -->|"mods.enabled = false"| VANILLA["原版无头模式 (Mono.Cecil 内存 IL 织入)"]
@@ -89,7 +89,7 @@ flowchart LR
     SMAPI --> GL2["StartupHook + HeadlessNullGL + Harmony"]
     GL --> NET["原版 Lidgren UDP 服务器 (默认端口 24642)"]
     GL2 --> NET
-    SMAPI --> SLOG["子进程日志 (smapi-*.log)"]
+    SMAPI --> LOG
 ```
 
 ---
@@ -223,11 +223,10 @@ dotnet test tests/StardewHeadlessServer.Tests/StardewHeadlessServer.Tests.csproj
 
 ### 滚动文件日志持久化与终端高对比度配色
 
-默认将运行日志写入 `<saveDir>/logs/`（UTF-8 无 BOM + `AutoFlush`，类似 Minecraft 的 `latest.log` + 自动归档）：
-- 原版模式及 SMAPI 父进程编排器实时写入 `latest.log`；
-- SMAPI 子进程桥接 Mod 实时写入 `smapi-latest.log`（前缀隔离，避免跨进程写入竞争）；
-- 跨天、超体积或重启检测到旧日期日志时，自动归档并 GZip 压缩为 `server-yyyy-MM-dd-N.log.gz` / `smapi-yyyy-MM-dd-N.log.gz`（设为 `compress: false` 可保存为明文 `.log`），并按份数自动清理旧归档（兼容旧版 `yyyyMMdd` 日志）；
-- 内置终端高对比度按级别着色（`auto` / `dark` / `light` / `none`），同时非破坏性地将优化配色同步至 `smapi-internal/config.user.json`（保留你的其它自定义项）；
+默认将运行日志统一写入 `<saveDir>/logs/`（UTF-8 无 BOM + 跨进程文件锁，Minecraft 风格 `latest.log` + 每日归档）：
+- 无论是原版模式，还是 SMAPI 模式的父进程编排器与子进程桥接 Mod，均统一实时写入同一个 `latest.log`（不再拆分 `server` 与 `smapi` 日志文件）；
+- 跨天、超体积或重启检测到旧日期日志时，自动归档并 GZip 压缩为 `yyyy-MM-dd-N.log.gz`（设为 `compress: false` 可保存为明文 `.log`），并按份数自动清理旧归档（兼容清理旧版 `server-*` / `smapi-*` 历史归档）；
+- 内置终端高对比度按级别着色（`auto` / `dark` / `light` / `none`），同时非破坏性地将高对比度 `ConsoleColorScheme` / `ConsoleColorSchemes` 同步至 `smapi-internal/config.user.json`（保留你的其它自定义项）；
 - 可通过 `logging.enabled: false`、`LOG_TO_FILE=false` 或 `--no-log-file` 关闭文件日志，或通过 `logging.colorMode` / `LOG_COLOR` / `--log-color` / `--no-log-color` 调整着色模式。
 
 ### 启动自动检查更新
