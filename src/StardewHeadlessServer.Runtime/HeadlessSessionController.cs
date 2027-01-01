@@ -14,7 +14,9 @@ namespace StardewHeadlessServer;
 /// </summary>
 public sealed class HeadlessSessionController
 {
-    private const int StuckEventTimeoutTicks = 600;
+    private const int StuckEventTimeoutTicks = HeadlessLifecycleGuard.DefaultStuckNonFestivalEventTicks;
+    private const int OvernightDiagStartTicks = 900;
+    private const int OvernightDiagIntervalTicks = 300;
 
     private enum HostPhase
     {
@@ -31,7 +33,11 @@ public sealed class HeadlessSessionController
     private int _signalPollTicks;
     private string _lastObservedDateKey = string.Empty;
     private Event? _lastHostEvent;
-    private int _hostEventTicks;
+    private int _lastHostEventCommand = -1;
+    private int _hostEventStalledTicks;
+    private int _stuckNewDayFadeTicks;
+    private int _overnightActiveTicks;
+    private int _emptyFestivalTicks;
 
     /// <summary>当前是否已进入 Running 阶段。</summary>
     public bool IsRunning => _phase == HostPhase.Running;
@@ -221,7 +227,7 @@ public sealed class HeadlessSessionController
     /// <summary>响应 SMAPI DayStarted 事件（与轮询按日期键去重，确保每日仅备份一次）。</summary>
     public void NotifyDayStarted()
     {
-        if (_phase != HostPhase.Running)
+        if (_phase != HostPhase.Running || ServerRuntimeState.IsOvernightTransitionActive())
         {
             return;
         }
@@ -263,7 +269,7 @@ public sealed class HeadlessSessionController
     {
         _phase = HostPhase.Exiting;
         ServerRuntimeState.LogInfo("正在优雅停服...");
-        if (!Game1.newDay && Game1.gameMode == 3 && Game1.currentLocation != null)
+        if (!ServerRuntimeState.IsOvernightTransitionActive() && Game1.gameMode == 3 && Game1.currentLocation != null)
         {
             SaveHelper.SaveNowBlocking(out _);
         }
@@ -300,6 +306,13 @@ public sealed class HeadlessSessionController
             Game1.player.hidden.Value = true;
         }
 
+        // 无论原版 DedicatedServer.Tick 是否运行，始终在过夜/活动/淡出过渡期解除世界暂停，防止状态机冻死
+        if (Game1.netWorldState?.Value != null
+            && HeadlessLifecycleGuard.ShouldForceUnpause(ServerRuntimeState.CapturePauseGuardSnapshot()))
+        {
+            Game1.netWorldState.Value.IsPaused = false;
+        }
+
         // 自动处理虚拟主机上的 NamingMenu（如畜棚产仔等 QuestionEvent）
         if (Game1.activeClickableMenu is NamingMenu namingMenu)
         {
@@ -325,10 +338,24 @@ public sealed class HeadlessSessionController
             Game1.exitActiveMenu();
         }
 
-        // 防止 Mod 剧情事件将虚拟主机长期锁死在 Event 中
+        // 自愈原版 DedicatedServer 卡死的传送标志位，并兜底处理节日主活动/结束/无人滞留
+        GuardDedicatedServerAndFestivals();
+
+        // 过夜/夜间事件/存盘过渡期自愈保护与长耗时诊断日志
+        GuardOvernightTransition();
+
+        // 防止非节日剧情事件将虚拟主机长期锁死（绝不跳过节日事件）
         GuardStuckHostEvent();
 
-        // 检测玩家离线并记录日志，并检查是否需要按最高玩家房子等级同步升级主农舍
+        var overnightSnapshot = ServerRuntimeState.CaptureOvernightSnapshot();
+        bool canRunMaintenance = HeadlessLifecycleGuard.CanRunDayTransitionMaintenance(
+            overnightSnapshot,
+            isReadyCheckMenuActive: Game1.activeClickableMenu is ReadyCheckDialog,
+            isWarping: Game1.isWarping,
+            hasLocationRequest: Game1.locationRequest != null,
+            hasCurrentEvent: Game1.CurrentEvent != null);
+
+        // 检测玩家离线并记录日志，并在安全窗口内同步升级主农舍与签收房主邮箱
         if (_idleTicks % 60 == 0)
         {
             var currentOnline = CommandExecutor.GetRealOnlineFarmers()
@@ -343,21 +370,15 @@ public sealed class HeadlessSessionController
                 }
             }
 
-            if (!Game1.newDay
-                && !Game1.showingEndOfNightStuff
-                && Game1.activeClickableMenu is not SaveGameMenu
-                && Game1.activeClickableMenu is not ReadyCheckDialog)
+            if (canRunMaintenance)
             {
                 CommandExecutor.SyncHostHouseUpgradeLevel();
                 CommandExecutor.DrainHostMailbox();
             }
         }
 
-        // 检测进入新的一天（原版 SaveGameMenu 刚完成 XML 落盘）：重置强制睡觉标记并触发每日自动备份
-        if (!Game1.newDay
-            && !Game1.showingEndOfNightStuff
-            && Game1.activeClickableMenu is not SaveGameMenu
-            && Game1.activeClickableMenu is not ReadyCheckDialog)
+        // 仅在整套过夜同步与 SaveGameMenu 彻底结束后才判定进入新的一天（严禁与 _newDayTask / SaveGame 并发）
+        if (canRunMaintenance)
         {
             if (!HandleDayTransitionIfNeeded()
                 && ServerRuntimeState.ForcedSleepPending
@@ -367,14 +388,25 @@ public sealed class HeadlessSessionController
             }
         }
 
-        // 防止玩家在 sleep 命令晕倒或上床后卡在“正在等待其他玩家”
-        int sleepReady = Game1.netReady.GetNumberReady("sleep");
-        int sleepRequired = Game1.netReady.GetNumberRequired("sleep");
-        if (!Game1.newDay
-            && !Game1.showingEndOfNightStuff
-            && (ServerRuntimeState.ForcedSleepPending || (sleepReady > 0 && sleepReady >= Math.Max(1, sleepRequired - 1))))
+        // 防止玩家在 sleep 命令晕倒或上床后卡在“正在等待其他玩家”（不与原版 DedicatedServer 传送或过夜流程踩踏）
+        if (Game1.netReady != null)
         {
-            CommandExecutor.EnsureHostReadyForSleep();
+            int sleepReady = Game1.netReady.GetNumberReady("sleep");
+            int sleepRequired = Game1.netReady.GetNumberRequired("sleep");
+            bool hostSleepReady = Game1.netReady.IsReady("sleep");
+            if (HeadlessLifecycleGuard.ShouldEnsureHostSleepReady(
+                overnightSnapshot,
+                hasCurrentEvent: Game1.CurrentEvent != null,
+                isWarping: Game1.isWarping,
+                hasLocationRequest: Game1.locationRequest != null,
+                isSleepDialogActive: Game1.activeClickableMenu is ReadyCheckDialog { checkName: "sleep" },
+                forcedSleepPending: ServerRuntimeState.ForcedSleepPending,
+                sleepReady: sleepReady,
+                sleepRequired: sleepRequired,
+                isHostSleepReady: hostSleepReady))
+            {
+                CommandExecutor.EnsureHostReadyForSleep();
+            }
         }
 
         // 消费终端控制台命令队列（仅原版模式入队；SMAPI 模式由 ConsoleCommands 直接调用）
@@ -384,6 +416,237 @@ public sealed class HeadlessSessionController
             {
                 CommandExecutor.ExecuteFromConsole(cmd);
             }
+        }
+    }
+
+    /// <summary>
+    /// 检测并自愈原版 DedicatedServer 内部标志位锁死及节日活动阻塞问题：
+    /// 1. 清理已无实际传送的 warpingSleep / warpingFestival / warpingHostBroadcastEvent，避免 IsWarping() 永久瘫痪 Tick()；
+    /// 2. 节日中若其他玩家已就绪 MainEvent_* 或 festivalEnd，但主机因残留菜单或标志位未复位而无响应时自动接管推进；
+    /// 3. 无人在线却滞留在节日时强制结束节日，避免玩家重连一直显示“等待主机活动结束”。
+    /// </summary>
+    private void GuardDedicatedServerAndFestivals()
+    {
+        var warpFlags = ServerRuntimeState.CaptureDedicatedWarpFlags();
+        var stale = HeadlessLifecycleGuard.EvaluateStaleDedicatedWarpFlags(warpFlags);
+        if (stale.ResetWarpingSleep)
+        {
+            ServerRuntimeState.SetDedicatedWarpingSleep(false);
+            ServerRuntimeState.LogWarn("[HEADLESS] 检测到 DedicatedServer.warpingSleep 残留卡死，已自动复位。");
+        }
+        if (stale.ResetWarpingFestival)
+        {
+            ServerRuntimeState.SetDedicatedWarpingFestival(false);
+            ServerRuntimeState.LogWarn("[HEADLESS] 检测到 DedicatedServer.warpingFestival 残留卡死，已自动复位。");
+        }
+        if (stale.ResetWarpingHostBroadcastEvent)
+        {
+            ServerRuntimeState.SetDedicatedWarpingHostBroadcastEvent(false);
+            ServerRuntimeState.LogWarn("[HEADLESS] 检测到 DedicatedServer.warpingHostBroadcastEvent 残留卡死，已自动复位。");
+        }
+
+        var currentEvent = Game1.CurrentEvent;
+        if (currentEvent is not { isFestival: true })
+        {
+            _emptyFestivalTicks = 0;
+            return;
+        }
+
+        if (Game1.eventOver || Game1.fadeToBlack || Game1.globalFade || ServerRuntimeState.IsEventFinished(currentEvent))
+        {
+            _emptyFestivalTicks = 0;
+            return;
+        }
+
+        // 兜底自动推进虚拟主机在节日内弹出的 DialogueBox（防止阻塞 TryStartEndFestivalDialogue / MainEvent）
+        if (Game1.activeClickableMenu is DialogueBox festivalDialogue)
+        {
+            AdvanceHeadlessDialogueBox(festivalDialogue);
+        }
+
+        int onlineHumans = CommandExecutor.GetRealOnlineFarmers().Count;
+        if (onlineHumans == 0)
+        {
+            _emptyFestivalTicks++;
+            if (_emptyFestivalTicks >= 120)
+            {
+                ServerRuntimeState.LogWarn(
+                    $"[FESTIVAL] 检测到所有玩家已离线但虚拟主机仍滞留在节日 {currentEvent.id ?? "unknown"}，正在强制结束节日以恢复可连接状态。");
+                ForceExitHostFestival(currentEvent);
+                _emptyFestivalTicks = 0;
+            }
+            return;
+        }
+        _emptyFestivalTicks = 0;
+
+        if (Game1.netReady == null || Game1.player == null)
+        {
+            return;
+        }
+
+        // 1. 兜底推进节日结束（festivalEnd）：解决原版 TryStartEndFestivalDialogue 因 activeClickableMenu 非空静默失败但 startedFestivalEnd 已置 true 的死锁
+        int endReady = Game1.netReady.GetNumberReady("festivalEnd");
+        int endRequired = Game1.netReady.GetNumberRequired("festivalEnd");
+        if (HeadlessLifecycleGuard.AreAllOtherPlayersReady(endReady, endRequired, Game1.netReady.IsReady("festivalEnd"))
+            && Game1.activeClickableMenu is not ReadyCheckDialog { checkName: "festivalEnd" })
+        {
+            if (Game1.activeClickableMenu != null)
+            {
+                Game1.exitActiveMenu();
+            }
+            ServerRuntimeState.SetDedicatedStartedFestivalEnd(false);
+            try
+            {
+                currentEvent.TryStartEndFestivalDialogue(Game1.player);
+                ServerRuntimeState.SetDedicatedStartedFestivalEnd(true);
+                ServerRuntimeState.LogInfo(
+                    $"[FESTIVAL] 虚拟主机已加入结束节日就绪检查 (festival={currentEvent.id}, ready={endReady}/{endRequired})");
+            }
+            catch (Exception ex)
+            {
+                ServerRuntimeState.LogWarn($"[FESTIVAL] 触发 TryStartEndFestivalDialogue 告警: {ex.Message}");
+            }
+            return;
+        }
+
+        // 2. 兜底推进节日主活动（MainEvent_<id>）：排除秋 16 农庄展示评比（fall16 由客户端 JudgeGrange 触发）
+        var festivalHost = ServerRuntimeState.GetFestivalHost(currentEvent);
+        if (festivalHost != null
+            && !currentEvent.eventSwitched
+            && !string.IsNullOrEmpty(currentEvent.id)
+            && !string.Equals(currentEvent.id, "festival_fall16", StringComparison.OrdinalIgnoreCase))
+        {
+            var mainCheckId = "MainEvent_" + currentEvent.id;
+            int mainReady = Game1.netReady.GetNumberReady(mainCheckId);
+            int mainRequired = Game1.netReady.GetNumberRequired(mainCheckId);
+            bool isMainDialogActive = Game1.activeClickableMenu is ReadyCheckDialog activeCheck
+                && string.Equals(activeCheck.checkName, mainCheckId, StringComparison.Ordinal);
+            if (!isMainDialogActive
+                && HeadlessLifecycleGuard.AreAllOtherPlayersReady(mainReady, mainRequired, Game1.netReady.IsReady(mainCheckId)))
+            {
+                if (Game1.activeClickableMenu != null)
+                {
+                    Game1.exitActiveMenu();
+                }
+                ServerRuntimeState.SetDedicatedStartedFestivalMainEvent(false);
+                try
+                {
+                    currentEvent.answerDialogueQuestion(festivalHost, "yes");
+                    ServerRuntimeState.SetDedicatedStartedFestivalMainEvent(true);
+                    ServerRuntimeState.LogInfo(
+                        $"[FESTIVAL] 虚拟主机已加入节日主活动就绪检查 (check={mainCheckId}, ready={mainReady}/{mainRequired})");
+                }
+                catch (Exception ex)
+                {
+                    ServerRuntimeState.LogWarn($"[FESTIVAL] 触发节日主活动 {mainCheckId} 告警: {ex.Message}");
+                }
+            }
+        }
+    }
+
+    private static void ForceExitHostFestival(Event festivalEvent)
+    {
+        try
+        {
+            if (Game1.activeClickableMenu != null)
+            {
+                Game1.exitActiveMenu();
+            }
+            ServerRuntimeState.SetDedicatedStartedFestivalEnd(false);
+            festivalEvent.forceEndFestival(Game1.player);
+        }
+        catch (Exception ex)
+        {
+            ServerRuntimeState.LogWarn($"[FESTIVAL] 强制结束无人节日失败: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// 监控过夜/夜间事件/存盘过渡态：
+    /// 1. 自愈 Game1.newDay == true 却未启动淡出的卡死（如 isInBed 为 false 导致漏调 FadeScreenToBlack）；
+    /// 2. 夜间 FarmEvent（地震/陨石/猫头鹰/畜棚产仔）弹出 DialogueBox 时确保自动点击推进；
+    /// 3. 过夜耗时超过 15 秒时定期输出详细状态快照日志，便于定位 Mod 或网络同步阻塞。
+    /// </summary>
+    private void GuardOvernightTransition()
+    {
+        var snapshot = ServerRuntimeState.CaptureOvernightSnapshot();
+        if (!HeadlessLifecycleGuard.IsOvernightTransitionActive(snapshot))
+        {
+            _stuckNewDayFadeTicks = 0;
+            _overnightActiveTicks = 0;
+            return;
+        }
+
+        _overnightActiveTicks++;
+
+        // 夜间 FarmEvent 若弹出 DialogueBox，主动推进以防因任何原因无人点击导致卡死在过夜阶段
+        if (Game1.farmEvent != null && Game1.activeClickableMenu is DialogueBox nightDialogue)
+        {
+            AdvanceHeadlessDialogueBox(nightDialogue);
+        }
+
+        // 自愈：Game1.newDay 已置位，但没有后台 _newDayTask、也没有 fadeToBlack / globalFade / showingEndOfNightStuff / farmEvent
+        if (snapshot.NewDay
+            && !snapshot.NewDayTaskActive
+            && !Game1.fadeToBlack
+            && !Game1.globalFade
+            && !snapshot.ShowingEndOfNightStuff
+            && !snapshot.HasFarmEvent)
+        {
+            _stuckNewDayFadeTicks++;
+            if (HeadlessLifecycleGuard.ShouldRecoverStuckNewDayFade(
+                snapshot.NewDay,
+                snapshot.NewDayTaskActive,
+                Game1.fadeToBlack,
+                Game1.globalFade,
+                snapshot.ShowingEndOfNightStuff,
+                snapshot.HasFarmEvent,
+                _stuckNewDayFadeTicks))
+            {
+                ServerRuntimeState.LogWarn(
+                    "[OVERNIGHT] 检测到 Game1.newDay 已置位但未触发淡出（可能虚拟主机 isInBed=false），正在自动补发淡出以推进过夜。");
+                if (Game1.player != null)
+                {
+                    Game1.player.isInBed.Value = true;
+                    Game1.player.passedOut = false;
+                }
+                Game1.nonWarpFade = true;
+                Game1.pauseTime = 0f;
+                Game1.fadeScreenToBlack();
+                _stuckNewDayFadeTicks = 0;
+            }
+        }
+        else
+        {
+            _stuckNewDayFadeTicks = 0;
+        }
+
+        if (_overnightActiveTicks >= OvernightDiagStartTicks
+            && (_overnightActiveTicks - OvernightDiagStartTicks) % OvernightDiagIntervalTicks == 0)
+        {
+            var warpFlags = ServerRuntimeState.CaptureDedicatedWarpFlags();
+            int readySave = Game1.netReady?.GetNumberReady("ready_for_save") ?? 0;
+            int reqSave = Game1.netReady?.GetNumberRequired("ready_for_save") ?? 0;
+            int readyWake = Game1.netReady?.GetNumberReady("wakeup") ?? 0;
+            int reqWake = Game1.netReady?.GetNumberRequired("wakeup") ?? 0;
+            ServerRuntimeState.LogWarn(
+                $"[OVERNIGHT] 过夜/存盘过渡已持续 {_overnightActiveTicks / 60}s: newDay={snapshot.NewDay}, newDayTask={snapshot.NewDayTaskActive}, sync={snapshot.NewDaySyncHasInstance}(saved={Game1.newDaySync?.hasSaved()},finished={Game1.newDaySync?.hasFinished()}), endOfNight={snapshot.ShowingEndOfNightStuff}, isSaving={snapshot.IsSaving}, farmEvent={Game1.farmEvent?.GetType().Name ?? "none"}, menu={Game1.activeClickableMenu?.GetType().Name ?? "none"}, readySave={readySave}/{reqSave}, wakeup={readyWake}/{reqWake}, paused={Game1.netWorldState?.Value?.IsPaused}, fade={Game1.fadeToBlack}/{Game1.globalFade}, warpFlags=({warpFlags.WarpingSleep},{warpFlags.WarpingFestival},{warpFlags.WarpingHostBroadcastEvent})");
+        }
+    }
+
+    private static void AdvanceHeadlessDialogueBox(DialogueBox dialogueBox)
+    {
+        try
+        {
+            if (dialogueBox.isQuestion)
+            {
+                dialogueBox.selectedResponse = 0;
+            }
+            dialogueBox.receiveLeftClick(0, 0, playSound: true);
+        }
+        catch (Exception ex)
+        {
+            ServerRuntimeState.LogVerbose($"[HEADLESS] 推进 DialogueBox 告警: {ex.Message}");
         }
     }
 
@@ -413,22 +676,44 @@ public sealed class HeadlessSessionController
         if (currentEvent == null)
         {
             _lastHostEvent = null;
-            _hostEventTicks = 0;
+            _lastHostEventCommand = -1;
+            _hostEventStalledTicks = 0;
             return;
         }
 
-        if (!ReferenceEquals(currentEvent, _lastHostEvent))
+        // 节日活动绝不能按超时跳过，否则虚拟主机会被踢出节日并导致客户端永久卡死在活动中
+        if (currentEvent.isFestival)
         {
             _lastHostEvent = currentEvent;
-            _hostEventTicks = 0;
+            _lastHostEventCommand = currentEvent.CurrentCommand;
+            _hostEventStalledTicks = 0;
             return;
         }
 
-        _hostEventTicks++;
-        if (_hostEventTicks >= StuckEventTimeoutTicks)
+        int currentCommand = currentEvent.CurrentCommand;
+        if (!ReferenceEquals(currentEvent, _lastHostEvent) || currentCommand != _lastHostEventCommand)
+        {
+            _lastHostEvent = currentEvent;
+            _lastHostEventCommand = currentCommand;
+            _hostEventStalledTicks = 0;
+            return;
+        }
+
+        _hostEventStalledTicks++;
+
+        // 若非节日事件停在 DialogueBox，先尝试点击推进对话框
+        if (_hostEventStalledTicks % 30 == 0 && Game1.activeClickableMenu is DialogueBox eventDialogue)
+        {
+            AdvanceHeadlessDialogueBox(eventDialogue);
+        }
+
+        if (HeadlessLifecycleGuard.ShouldSkipStuckHostEvent(
+            isFestival: currentEvent.isFestival,
+            stalledTicks: _hostEventStalledTicks,
+            timeoutTicks: StuckEventTimeoutTicks))
         {
             ServerRuntimeState.LogWarn(
-                $"[HEADLESS] 检测到虚拟主机在事件 {currentEvent.id ?? "unknown"} 中停留超过 10 秒，尝试自动跳过以防全服阻塞。");
+                $"[HEADLESS] 检测到虚拟主机在非节日事件 {currentEvent.id ?? "unknown"} (cmd={currentCommand}) 中连续无进展超过 {StuckEventTimeoutTicks / 60} 秒，尝试自动跳过以防全服阻塞。");
             try
             {
                 currentEvent.skipEvent();
@@ -437,7 +722,7 @@ public sealed class HeadlessSessionController
             {
                 ServerRuntimeState.LogWarn($"[HEADLESS] 自动跳过事件失败: {ex.Message}");
             }
-            _hostEventTicks = 0;
+            _hostEventStalledTicks = 0;
         }
     }
 

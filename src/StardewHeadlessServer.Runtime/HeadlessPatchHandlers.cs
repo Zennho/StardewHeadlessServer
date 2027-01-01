@@ -79,18 +79,15 @@ public static class HeadlessPatchHandlers
         instance.server = netServer;
     }
 
-    /// <summary>防止 DedicatedServer.Tick 在创世/过夜/存盘/就绪检查期间误暂停，并维持手动暂停。</summary>
+    /// <summary>防止 DedicatedServer.Tick 在创世/过夜/存盘/活动/切场/就绪检查期间误暂停，并维持手动暂停。</summary>
     public static void HandleDedicatedTick()
     {
         if (Game1.netWorldState?.Value == null)
         {
             return;
         }
-        if (Game1.newDay
-            || Game1.showingEndOfNightStuff
-            || Game1.activeClickableMenu is SaveGameMenu
-            || Game1.activeClickableMenu is ReadyCheckDialog
-            || ServerRuntimeState.ForcedSleepPending)
+        var pauseSnapshot = ServerRuntimeState.CapturePauseGuardSnapshot();
+        if (HeadlessLifecycleGuard.ShouldForceUnpause(pauseSnapshot))
         {
             Game1.netWorldState.Value.IsPaused = false;
             return;
@@ -111,16 +108,31 @@ public static class HeadlessPatchHandlers
         }
     }
 
-    /// <summary>防止虚拟主机在已有 sleep 就绪检查框时重复发起。</summary>
+    /// <summary>
+    /// 拦截原版 DedicatedServer.HostSleepInBed()：
+    /// 1. 无论是否跳过原版方法，都必须复位 DedicatedServer.warpingSleep = false，
+    ///    避免原版末尾的 warpingSleep = false 被跳过导致 IsWarping() 永久返回 true 并瘫痪 DedicatedServer.Tick()；
+    /// 2. 过夜过渡期或已有 sleep 就绪框时阻止重复发起；
+    /// 3. 放行前确保 Game1.player.isInBed.Value = true，避免 Game1.NewDay() 跳过 FadeScreenToBlack。
+    /// </summary>
     public static bool HandleHostSleepInBed()
     {
-        if (Game1.activeClickableMenu is ReadyCheckDialog { checkName: "sleep" })
+        if (ServerRuntimeState.IsOvernightTransitionActive()
+            || Game1.activeClickableMenu is ReadyCheckDialog { checkName: "sleep" })
         {
+            ServerRuntimeState.SetDedicatedWarpingSleep(false);
             return false;
         }
         if (Game1.player != null)
         {
             Game1.player.isInBed.Value = true;
+        }
+        // 若主机存在非 sleep 阻塞菜单（如残留 DialogueBox），先安全关闭以免干扰睡眠检查框
+        if (Game1.activeClickableMenu != null
+            && Game1.activeClickableMenu is not SaveGameMenu
+            && Game1.activeClickableMenu is not ReadyCheckDialog)
+        {
+            Game1.exitActiveMenu();
         }
         return true;
     }

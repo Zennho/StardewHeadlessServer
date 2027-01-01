@@ -279,7 +279,7 @@ public static class CommandExecutor
             case "backup":
             {
                 if (!isAdmin) { Deny(); return; }
-                if (!Game1.newDay && !Game1.showingEndOfNightStuff && !SaveHelper.SaveNowBlocking(out var preSaveErr))
+                if (!ServerRuntimeState.IsOvernightTransitionActive() && !SaveHelper.SaveNowBlocking(out var preSaveErr))
                 {
                     chat.Send(new ChatBlock()
                         .Line(chat.T("备份前保存失败", "Save before backup failed"))
@@ -986,7 +986,7 @@ public static class CommandExecutor
 
     private static void TriggerSleep(ChatReply chat)
     {
-        if (Game1.newDay)
+        if (ServerRuntimeState.IsOvernightTransitionActive())
         {
             chat.Say("已经在进入下一天了", "Already transitioning to the next day.");
             return;
@@ -1073,8 +1073,10 @@ public static class CommandExecutor
     /// <summary>让虚拟主机在 sleep 就绪检查中立即就绪，防止玩家晕倒或上床后卡在“正在等待其他玩家”。</summary>
     public static bool EnsureHostReadyForSleep()
     {
-        if (Game1.newDay
-            || Game1.showingEndOfNightStuff
+        if (ServerRuntimeState.IsOvernightTransitionActive()
+            || Game1.CurrentEvent != null
+            || Game1.isWarping
+            || Game1.locationRequest != null
             || Game1.netReady == null
             || Game1.player == null
             || Game1.activeClickableMenu is ReadyCheckDialog { checkName: "sleep" }
@@ -1091,10 +1093,15 @@ public static class CommandExecutor
                 var hostHome = Utility.getHomeOfFarmer(Game1.player);
                 if (hostHome != null)
                 {
+                    if (Game1.activeClickableMenu != null)
+                    {
+                        Game1.exitActiveMenu();
+                    }
                     Game1.currentLocation = hostHome;
                     Game1.player.currentLocation = hostHome;
                     Game1.player.Position = Utility.PointToVector2(hostHome.GetPlayerBedSpot()) * 64f;
                     Game1.player.isInBed.Value = true;
+                    ServerRuntimeState.SetDedicatedWarpingSleep(false);
                     hostHome.answerDialogueAction("Sleep_Yes", null);
                     acted = true;
                 }

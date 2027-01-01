@@ -9,6 +9,8 @@ using StardewHeadlessServer.Core;
 using StardewValley;
 using StardewValley.Audio;
 using StardewValley.Buildings;
+using StardewValley.Menus;
+using StardewValley.Network.Dedicated;
 
 namespace StardewHeadlessServer;
 
@@ -83,13 +85,109 @@ public static class ServerRuntimeState
     private static readonly FieldInfo? MultiplayerField =
         typeof(Game1).GetField("multiplayer", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static);
 
+    private static readonly FieldInfo? NewDayTaskField =
+        typeof(Game1).GetField("_newDayTask", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static);
+
     private static readonly FieldInfo? HasDedicatedHostField =
         typeof(FarmerTeam).GetField("hasDedicatedHost", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+
+    private static readonly FieldInfo? DedicatedWarpingSleepField =
+        typeof(DedicatedServer).GetField("warpingSleep", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+
+    private static readonly FieldInfo? DedicatedWarpingFestivalField =
+        typeof(DedicatedServer).GetField("warpingFestival", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+
+    private static readonly FieldInfo? DedicatedWarpingHostBroadcastEventField =
+        typeof(DedicatedServer).GetField("warpingHostBroadcastEvent", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+
+    private static readonly FieldInfo? DedicatedStartedFestivalMainEventField =
+        typeof(DedicatedServer).GetField("startedFestivalMainEvent", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+
+    private static readonly FieldInfo? DedicatedStartedFestivalEndField =
+        typeof(DedicatedServer).GetField("startedFestivalEnd", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+
+    private static readonly FieldInfo? EventFinishedField =
+        typeof(Event).GetField("eventFinished", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+
+    private static readonly FieldInfo? EventFestivalHostField =
+        typeof(Event).GetField("festivalHost", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
 
     /// <summary>反射访问 Game1.multiplayer（原版为 protected internal）。</summary>
     public static Multiplayer MultiplayerInstance =>
         (Multiplayer)(MultiplayerField?.GetValue(null)
             ?? throw new InvalidOperationException("无法访问 Game1.multiplayer"));
+
+    /// <summary>检查原版后台过夜协程任务 Game1._newDayTask 是否仍在运行。</summary>
+    public static bool IsNewDayTaskActive() => NewDayTaskField?.GetValue(null) != null;
+
+    /// <summary>采集当前帧的过夜/存盘过渡态快照。</summary>
+    public static OvernightTransitionSnapshot CaptureOvernightSnapshot() => new(
+        NewDay: Game1.newDay,
+        NewDayTaskActive: IsNewDayTaskActive(),
+        NewDaySyncHasInstance: Game1.newDaySync != null && Game1.newDaySync.hasInstance(),
+        ShowingEndOfNightStuff: Game1.showingEndOfNightStuff,
+        IsSaving: Game1.game1?.IsSaving == true,
+        HasFarmEvent: Game1.farmEvent != null,
+        IsSaveGameMenuActive: Game1.activeClickableMenu is SaveGameMenu);
+
+    /// <summary>判断当前是否处于过夜/夜间事件/存盘同步的任意过渡阶段。</summary>
+    public static bool IsOvernightTransitionActive() =>
+        HeadlessLifecycleGuard.IsOvernightTransitionActive(CaptureOvernightSnapshot());
+
+    /// <summary>采集当前帧的世界免暂停判定快照。</summary>
+    public static PauseGuardSnapshot CapturePauseGuardSnapshot() => new(
+        Overnight: CaptureOvernightSnapshot(),
+        HasCurrentEvent: Game1.CurrentEvent != null,
+        HasWeddingsToday: Game1.weddingsToday is { Count: > 0 },
+        FadeToBlack: Game1.fadeToBlack,
+        GlobalFade: Game1.globalFade,
+        IsReadyCheckMenuActive: Game1.activeClickableMenu is ReadyCheckDialog,
+        ForcedSleepPending: ForcedSleepPending);
+
+    /// <summary>采集原版 DedicatedServer 内部传送锁状态快照。</summary>
+    public static DedicatedWarpFlagsSnapshot CaptureDedicatedWarpFlags()
+    {
+        var dedicated = Game1.dedicatedServer;
+        return new DedicatedWarpFlagsSnapshot(
+            WarpingSleep: GetDedicatedBool(dedicated, DedicatedWarpingSleepField),
+            WarpingFestival: GetDedicatedBool(dedicated, DedicatedWarpingFestivalField),
+            WarpingHostBroadcastEvent: GetDedicatedBool(dedicated, DedicatedWarpingHostBroadcastEventField),
+            GameIsWarping: Game1.isWarping,
+            HasLocationRequest: Game1.locationRequest != null,
+            IsFestivalStartDialogActive: Game1.activeClickableMenu is ReadyCheckDialog { checkName: "festivalStart" });
+    }
+
+    /// <summary>安全读写原版 DedicatedServer 的内部布尔状态位，防止传送/节日状态锁死。</summary>
+    public static void SetDedicatedWarpingSleep(bool value) => SetDedicatedBool(Game1.dedicatedServer, DedicatedWarpingSleepField, value);
+    public static void SetDedicatedWarpingFestival(bool value) => SetDedicatedBool(Game1.dedicatedServer, DedicatedWarpingFestivalField, value);
+    public static void SetDedicatedWarpingHostBroadcastEvent(bool value) => SetDedicatedBool(Game1.dedicatedServer, DedicatedWarpingHostBroadcastEventField, value);
+    public static bool GetDedicatedStartedFestivalMainEvent() => GetDedicatedBool(Game1.dedicatedServer, DedicatedStartedFestivalMainEventField);
+    public static void SetDedicatedStartedFestivalMainEvent(bool value) => SetDedicatedBool(Game1.dedicatedServer, DedicatedStartedFestivalMainEventField, value);
+    public static bool GetDedicatedStartedFestivalEnd() => GetDedicatedBool(Game1.dedicatedServer, DedicatedStartedFestivalEndField);
+    public static void SetDedicatedStartedFestivalEnd(bool value) => SetDedicatedBool(Game1.dedicatedServer, DedicatedStartedFestivalEndField, value);
+
+    /// <summary>安全读取 Event.eventFinished（原版为 internal）。</summary>
+    public static bool IsEventFinished(Event? evt) =>
+        evt != null && EventFinishedField?.GetValue(evt) is true;
+
+    /// <summary>安全读取 Event.festivalHost（原版为 internal）。</summary>
+    public static NPC? GetFestivalHost(Event? evt) =>
+        evt != null ? EventFestivalHostField?.GetValue(evt) as NPC : null;
+
+    private static bool GetDedicatedBool(DedicatedServer? dedicated, FieldInfo? field) =>
+        dedicated != null && field?.GetValue(dedicated) is true;
+
+    private static void SetDedicatedBool(DedicatedServer? dedicated, FieldInfo? field, bool value)
+    {
+        if (dedicated == null || field == null)
+        {
+            return;
+        }
+        if (field.GetValue(dedicated) is bool current && current != value)
+        {
+            field.SetValue(dedicated, value);
+        }
+    }
 
     /// <summary>读取或设置 FarmerTeam.hasDedicatedHost（原版为 internal）。</summary>
     public static bool GetHasDedicatedHost()
