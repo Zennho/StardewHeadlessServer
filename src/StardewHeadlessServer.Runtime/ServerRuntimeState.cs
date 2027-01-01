@@ -9,6 +9,7 @@ using StardewHeadlessServer.Core;
 using StardewValley;
 using StardewValley.Audio;
 using StardewValley.Buildings;
+using StardewValley.Events;
 using StardewValley.Menus;
 using StardewValley.Network.Dedicated;
 
@@ -112,6 +113,9 @@ public static class ServerRuntimeState
     private static readonly FieldInfo? EventFestivalHostField =
         typeof(Event).GetField("festivalHost", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
 
+    private static readonly FieldInfo? QiPlaneFinalFadeTimerField =
+        typeof(QiPlaneEvent).GetField("finalFadeTimer", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+
     /// <summary>反射访问 Game1.multiplayer（原版为 protected internal）。</summary>
     public static Multiplayer MultiplayerInstance =>
         (Multiplayer)(MultiplayerField?.GetValue(null)
@@ -173,6 +177,25 @@ public static class ServerRuntimeState
     /// <summary>安全读取 Event.festivalHost（原版为 internal）。</summary>
     public static NPC? GetFestivalHost(Event? evt) =>
         evt != null ? EventFestivalHostField?.GetValue(evt) as NPC : null;
+
+    /// <summary>
+    /// 推进无头主机上的 QiPlaneEvent 结束计时器（finalFadeTimer > 4000f），
+    /// 解决原版仅在 draw() 中递增该计时器、无头跳过渲染时 tickUpdate() 永久返回 false 的死锁。
+    /// </summary>
+    /// <returns>若成功推进了计时器则返回 true。</returns>
+    public static bool TryCompleteHeadlessQiPlaneEvent(FarmEvent? farmEvent)
+    {
+        if (farmEvent is not QiPlaneEvent || QiPlaneFinalFadeTimerField == null)
+        {
+            return false;
+        }
+        if (QiPlaneFinalFadeTimerField.GetValue(farmEvent) is float current && current > 4000f)
+        {
+            return false;
+        }
+        QiPlaneFinalFadeTimerField.SetValue(farmEvent, 4001f);
+        return true;
+    }
 
     private static bool GetDedicatedBool(DedicatedServer? dedicated, FieldInfo? field) =>
         dedicated != null && field?.GetValue(dedicated) is true;

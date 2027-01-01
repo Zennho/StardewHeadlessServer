@@ -181,6 +181,15 @@ public static class HeadlessLifecycleGuard
     }
 
     /// <summary>
+    /// 判断指定类型名的夜间 FarmEvent 是否依赖 Draw() 推进结束计时器，必须在无头主机上主动推进完成。
+    /// 原版 1.6 的 QiPlaneEvent 仅在 draw(SpriteBatch)（或按 Esc 键）中递增 textTimer 与 finalFadeTimer，
+    /// 在跳过渲染（BeginDraw => false）的无头服务器上会永久返回 tickUpdate() == false，导致过夜存盘卡死在 1/1。
+    /// </summary>
+    public static bool RequiresHeadlessFarmEventCompletion(string? farmEventTypeName) =>
+        string.Equals(farmEventTypeName, "QiPlaneEvent", StringComparison.Ordinal)
+        || string.Equals(farmEventTypeName, "StardewValley.Events.QiPlaneEvent", StringComparison.Ordinal);
+
+    /// <summary>
     /// 判断是否出现了 Game1.newDay == true 却未启动淡出（例如 isInBed 为 false 导致 NewDay 跳过 FadeScreenToBlack）
     /// 的卡死状态，需要主循环自愈补发淡出。
     /// </summary>

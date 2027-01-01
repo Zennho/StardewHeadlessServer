@@ -579,6 +579,15 @@ public sealed class HeadlessSessionController
 
         _overnightActiveTicks++;
 
+        // 修复原版 1.6 QiPlaneEvent 仅在 draw() 中递增 finalFadeTimer 导致无头跳过渲染时永久卡死在 1/1 的问题
+        if (Game1.farmEvent != null
+            && HeadlessLifecycleGuard.RequiresHeadlessFarmEventCompletion(Game1.farmEvent.GetType().Name)
+            && ServerRuntimeState.TryCompleteHeadlessQiPlaneEvent(Game1.farmEvent))
+        {
+            ServerRuntimeState.LogInfo(
+                $"[OVERNIGHT] 检测到依赖 Draw 推进的夜间事件 {Game1.farmEvent.GetType().Name}，虚拟主机已自动推进结束以进入存盘。");
+        }
+
         // 夜间 FarmEvent 若弹出 DialogueBox，主动推进以防因任何原因无人点击导致卡死在过夜阶段
         if (Game1.farmEvent != null && Game1.activeClickableMenu is DialogueBox nightDialogue)
         {

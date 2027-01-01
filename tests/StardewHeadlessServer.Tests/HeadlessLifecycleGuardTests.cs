@@ -247,4 +247,17 @@ public class HeadlessLifecycleGuardTests
             hasFarmEvent: false,
             stuckTicks: 120));
     }
+
+    [Theory]
+    [InlineData("QiPlaneEvent", true)]
+    [InlineData("StardewValley.Events.QiPlaneEvent", true)]
+    [InlineData("FairyEvent", false)]
+    [InlineData("WitchEvent", false)]
+    [InlineData("SoundInTheNightEvent", false)]
+    [InlineData("QuestionEvent", false)]
+    [InlineData(null, false)]
+    public void RequiresHeadlessFarmEventCompletion_MatchesDrawDependentFarmEvents(string? typeName, bool expected)
+    {
+        Assert.Equal(expected, HeadlessLifecycleGuard.RequiresHeadlessFarmEventCompletion(typeName));
+    }
 }
